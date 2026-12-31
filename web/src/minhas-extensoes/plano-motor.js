@@ -92,7 +92,7 @@ export function criarMotor(api) {
         const [rev, novos] = await Promise.all([
             db.all(`select case when c.odid then c.odid else c.did end d, cast((?1 - r.id/1000)/86400 as int) dia, sum(r.type=1), sum(r.time)
                 from revlog r join cards c on c.id=r.cid where r.id>?2 and r.ease>0 and r.type in (1,2) group by d, dia`, foto.viraEm, desde),
-            db.all(`select cast((?1 - p.ini/1000)/86400 as int) dia, count(*), sum((select sum(time) from revlog x where x.cid=p.cid and x.type=0))
+            db.all(`select cast((?1 - p.ini/1000)/86400 as int) dia, count(*), sum((select sum(time) from revlog x where x.cid=p.cid and x.type=0)), sum((select count(*) from revlog x where x.cid=p.cid and x.type=0 and x.ease>0))
                 from (select cid, min(id) ini from revlog where ease>0 group by cid) p where p.ini>?2 group by dia`, foto.viraEm, desde),
         ]);
         const revisoes = (dids) => {
@@ -111,7 +111,7 @@ export function criarMotor(api) {
             hoje: foto.hoje,
             revisoes,
             novosPorDia: novos.length >= 5 ? total / novos.length : null,
-            segundosNovo: ritmoDe({ msNovos: novos.reduce((t, [, , ms]) => t + (ms ?? 0), 0), novos: total }).novo,
+            segundosNovo: ritmoDe({ msNovos: novos.reduce((t, [, , ms]) => t + (ms ?? 0), 0), novos: novos.reduce((t, [, , , q]) => t + Number(q ?? 0), 0) }).novo,
         };
         return ritmoGuardado;
     }
@@ -404,7 +404,7 @@ export function criarMotor(api) {
             await backend.mergeUndoEntries({ val: ponto }, quieto);
         }),
         atualizar: (opcoes) => naFila(() => executar(null, opcoes)),
-        mudar: (fn) => naFila(() => executar(fn)),
+        mudar: (fn, opcoes) => naFila(() => executar(fn, opcoes)),
         /** Conta de uma prova ainda não salva, junto com as que já existem. */
         async simular(prova, dados) {
             const { porDia: _, ...semCota } = prova;

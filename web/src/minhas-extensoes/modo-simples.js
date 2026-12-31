@@ -18,6 +18,7 @@ import { criarEstudo } from "./modo-simples-estudo.js";
 import { comLetra, CSS, icone } from "./modo-simples-estilo.js";
 import { criarInicio } from "./modo-simples-inicio.js";
 import { criarJanelas } from "./modo-simples-janelas.js";
+import { criarNovos } from "./modo-simples-novos.js";
 import { criarTelas } from "./modo-simples-telas.js";
 import { dataDeHoje, diasEntre } from "./plano-contas.js";
 import { minutosDoDia, novosNoTempo, ritmoDe } from "./tempo-contas.js";
@@ -44,7 +45,12 @@ export default {
             if (px) raiz.style.setProperty("--ms-letra", String(Math.min(1.35, Math.max(0.9, px / 17)).toFixed(2)));
         }
         medirLetra();
-        const aoVoltarAoApp = () => document.visibilityState === "visible" && medirLetra();
+        const aoVoltarAoApp = () => {
+            if (document.visibilityState !== "visible") return;
+            medirLetra();
+            // com o app fechado o relógio para: ao abrir, confere quem já pode voltar
+            if (dados?.volta && document.querySelector(".ms-topo")) void aoVoltar();
+        };
         document.addEventListener("visibilitychange", aoVoltarAoApp);
         const guarda = vigiarToqueDuplo(), { telaMudou } = guarda;
         /** Os quatro botões do Anki, a não ser que a pessoa tenha escolhido dois nos Ajustes. */
@@ -74,7 +80,7 @@ export default {
             const [arvore, porBaralho, estudo, dia, col, passado] = await Promise.all([
                 backend.deckTree({ now: BigInt(Math.floor(Date.now() / 1000)) }, quieto),
                 db.all("select case when odid then odid else did end d, count(*), sum(type<>0) from cards group by d"),
-                db.first("select sum(case when type=0 then time end), count(distinct case when type=0 then cid end), sum(case when type in (1,2) then time end), sum(type=1) from revlog where id>? and ease>0", (viraEm - 90 * 86400) * 1000),
+                db.first("select sum(case when type=0 then time end), sum(type=0), sum(case when type in (1,2) then time end), sum(type=1) from revlog where id>? and ease>0", (viraEm - 90 * 86400) * 1000),
                 db.all("select distinct cast((?1 - id/1000)/86400 as int) from revlog where ease>0", viraEm),
                 db.first("select ls from col"),
                 db.first("select count(*), min(id), sum(type=1 and ease>0) from revlog"),
@@ -102,8 +108,42 @@ export default {
             return partes.reduce((t, x) => ({ novos: t.novos + x.novos, revisar: t.revisar + x.revisar, falta: t.falta + x.novos + x.revisar }), { novos: 0, revisar: 0, falta: 0 });
         }
 
-        const estudo = criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha });
-        const ajustes = criarAjustes({ api, ler, guardar, telaMudou, aoFechar: () => void aoVoltar(), refazerPerguntas });
+        /** O que foi errado e ainda espera a hora de voltar, em todos os decks ou só em alguns: { q, em, texto: "1 cartão às 21:40" }, ou null. */
+        async function voltaDepois(dids) {
+            const agora = Date.now(), so = dids ? ` and did in (${dids.map(BigInt).join(",")})` : "", [q, quando] = await db.first(`select count(*), min(due) from cards where queue=1 and due>?${so}`, Math.floor(agora / 1000));
+            if (!Number(q)) return null;
+            const em = Number(quando) * 1000, hora = contas.horaDaVolta(em, agora);
+            return { q: Number(q), em, hora, texto: `${cartoes(Number(q))} ${contas.aPartirDe(Number(q), hora)}` };
+        }
+        /** A tela Hoje se refaz sozinha na hora em que o próximo cartão volta. */
+        let despertador = 0;
+        function acordarEm(volta) {
+            clearTimeout(despertador);
+            if (volta) despertador = setTimeout(() => document.querySelector(".ms-topo") && void aoVoltar(), Math.min(2 ** 31 - 1, Math.max(0, volta.em - Date.now()) + 1500));
+        }
+        const didsDe = (b) => [b.did, ...b.filhos.flatMap(didsDe)];
+        const novosDe = async (b) => Number(await db.scalar(`select count(*) from cards where queue=0 and did in (${didsDe(b).map(BigInt).join(",")})`) ?? 0);
+        const verNoAnki = (b) => void backend.setCurrentDeck({ did: BigInt(b.did) }, quieto).then(() => api.main.moveToState("overview"));
+        /** O deck acabou por hoje: dá para liberar mais novos, com o recurso do próprio Anki. Vale só para hoje. */
+        async function maisNovos(b) {
+            const sobram = b.filtrado ? 0 : await novosDe(b), volta = await voltaDepois(didsDe(b));
+            if (!sobram) return verNoAnki(b);
+            const liberar = async (q) => {
+                folha.fechar();
+                try {
+                    await backend.extendLimits({ deckId: BigInt(b.did), newDelta: q, reviewDelta: 0 }, quieto);
+                    if (!(await estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }))) await api.dialogs.showWarning("Não deu para liberar mais cartões hoje. O limite de revisões por dia deste deck já foi atingido.");
+                } catch (erro) {
+                    await api.dialogs.showError(erro);
+                }
+            };
+            folha.abrir(`${b.nome}: pronto por hoje`, h("p", { class: "pe-s", style: "margin:-6px 4px 0;font-size:.95rem" }, `${volta ? `${volta.q > 1 ? "Voltam" : "Volta"} ${volta.texto}. ` : ""}${sobram === 1 ? "Falta 1 cartão novo" : `Faltam ${n(sobram)} cartões novos`} neste deck. Cada um que você vê hoje volta como revisão nos próximos dias, então aumente aos poucos.`),
+                h("div", { class: "pe-pilha" }, ...[...new Set([5, 10, 20].map((q) => Math.min(q, sobram)))].map((q, i) => botao(q === 1 ? "Ver mais 1 hoje" : `Ver mais ${n(q)} hoje`, () => void liberar(q), i ? "q" : "")), botao("Mudar os novos de todo dia", () => void escolha.abrir(b.did), "q"), h("button", { type: "button", class: "ms-link", onclick: () => { folha.fechar(); verNoAnki(b); } }, "Ver a tela do Anki")));
+        }
+
+        const escolha = criarNovos({ api, ler, guardar, folha, fotografar, ajustes: { aplicar: (x) => ajustes.aplicar(x) }, aoMudar: async () => { await ajustes.atualizar(); await aoVoltar(); } });
+        const estudo = criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha, voltaDepois, novosDe, maisNovos });
+        const ajustes = criarAjustes({ api, ler, guardar, telaMudou, aoFechar: () => void aoVoltar(), refazerPerguntas, escolherNovos: () => void escolha.abrir() });
         const inicio = criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar: () => { void aoVoltar(); telas.atualizar(); void avisarArmazenamento(); } });
         /** Das próximas vezes, as perguntas partem do que já foi respondido e dá para sair sem mudar nada. */
         async function refazerPerguntas(id) {
@@ -146,13 +186,17 @@ export default {
             const { soma, segundos } = foto;
             if (!soma.falta) {
                 const linha = h("p", { class: "pe-s" }, " ");
-                cargaDeAmanha(foto).then((q) => { linha.textContent = q.falta ? `Amanhã: cerca de ${cartoes(q.falta)}, ${minutosDoDia(q, segundos)} min.` : "Nada marcado para amanhã."; }, console.error);
-                return h("div", { class: "pe-cd ms-pronto" }, h("span", { class: "ms-ok" }, icone("ok")), h("div", null, h("h3", null, "Pronto por hoje"), linha));
+                cargaDeAmanha(foto).then((q) => {
+                    const amanha = q.falta ? `Amanhã: cerca de ${cartoes(q.falta)}, ${minutosDoDia(q, segundos)} min.` : "Nada marcado para amanhã.";
+                    linha.replaceChildren(...(foto.volta ? [`${foto.volta.q > 1 ? "Voltam" : "Volta"} ${foto.volta.texto}.`, h("br")] : []), amanha);
+                }, console.error);
+                return h("div", { class: "pe-cd ms-pronto" }, h("span", { class: "ms-ok" }, icone("ok")), h("div", null, h("h3", null, foto.volta ? "Pronto por enquanto" : "Pronto por hoje"), linha));
             }
             const cor = (classe, q, um, muitos) => q > 0 && h("span", null, h("i", { class: classe }), `${n(q)} ${q === 1 ? um : muitos}`);
             return h("div", { class: "pe-cd" },
                 h("div", { class: "ms-dia" }, h("span", null, h("span", { class: "pe-num" }, n(soma.falta)), soma.falta === 1 ? "cartão" : "cartões"), h("span", { class: "pe-v" }, `cerca de ${minutosDoDia(soma, segundos)} min`)),
-                h("div", { class: "ms-lg" }, cor("novo", soma.novos, "novo", "novos"), cor("apr", soma.aprendendo, "volta hoje", "voltam hoje"), cor("rev", soma.revisar, "revisão", "revisões")),
+                h("div", { class: "ms-lg" }, cor("novo", soma.novos, "novo", "novos"), cor("apr", soma.aprendendo, "errado para rever", "errados para rever"), cor("rev", soma.revisar, "revisão", "revisões")),
+                foto.volta && h("p", { class: "pe-s ms-volta-as" }, `${foto.volta.q > 1 ? "Voltam" : "Volta"} ${foto.volta.texto}.`),
                 botao("Estudar agora", () => void estudo.comecar({ tipo: "tudo", nome: "Hoje", fila: foto.baralhos.filter((b) => b.falta).map((b) => b.did) })),
                 minutosDoDia(soma, segundos) > 5 && botao("Só tenho 5 minutos", () => void estudo.cincoMinutos(foto), "q ms-menor"));
         }
@@ -168,7 +212,7 @@ export default {
         }
         function linhaDoBaralho(b, nivel = 0) {
             const aberto = abertos.has(b.did), pct = b.total ? Math.round((b.vistos / b.total) * 100) : 0;
-            const estudar = () => (b.falta ? void estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }) : void backend.setCurrentDeck({ did: BigInt(b.did) }, quieto).then(() => api.main.moveToState("overview")));
+            const estudar = () => (b.falta ? void estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }) : void maisNovos(b));
             const linha = h("div", { class: "ms-br", style: `--nivel:${nivel}` },
                 h("button", { type: "button", class: "pe-rw", onclick: estudar, "aria-label": `${b.nome}: ${b.falta ? `${cartoes(b.falta)} hoje` : "nada para hoje"}, ${pct}% já começado` },
                     h("span", { class: "pe-g" }, b.nome, b.total > 0 && h("small", null, `${n(b.vistos)} de ${n(b.total)} já vistos`), b.total > 0 && h("span", { class: "ms-pb" }, h("i", { style: `width:${pct}%` }))), h("span", { class: "pe-v" }, b.falta ? `${n(b.falta)} hoje` : "✓"), !b.filhos.length && h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")),
@@ -227,7 +271,7 @@ export default {
                 lista.replaceChildren();
                 return;
             }
-            topo.replaceChildren(...(dados.total ? [h("header", { class: "ms-cab" }, h("h1", null, "Hoje"), redondo("Ajustes", "cog", () => void ajustes.abrir())), ...(faltaPlano(dados) ? [avisoDePlano()] : []), cartaoDoDia(dados), pecas(dados), ...(dados.acerto && !ponte.provas.length ? [avisoDeTempo(dados.acerto)] : [])] : [semCartoes()]));
+            topo.replaceChildren(...(dados.total ? [h("header", { class: "ms-cab" }, h("h1", null, "Hoje"), redondo("Ajustes", "cog", () => void ajustes.abrir())), ...(faltaPlano(dados) ? [avisoDePlano()] : []), cartaoDoDia(dados), pecas(dados), ...(dados.ritmoDosNovos ? [h("div", { class: "pe-ls ms-novos" }, h("button", { type: "button", class: "pe-rw", onclick: () => void escolha.abrir() }, h("span", { class: "pe-g" }, "Novos por dia"), h("span", { class: "pe-v" }, dados.ritmoDosNovos), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")))] : []), ...(dados.acerto && !ponte.provas.length ? [avisoDeTempo(dados.acerto)] : [])] : [semCartoes()]));
             lista.replaceChildren(...(dados.baralhos.length ? [
                 h("div", { class: "pe-hd" }, "Decks", h("button", { type: "button", onclick: () => void telas.abrir("baralhos", { deHoje: true }) }, "Gerenciar")),
                 h("div", { class: "pe-ls" }, dados.baralhos.flatMap((b) => linhaDoBaralho(b))),
@@ -245,12 +289,18 @@ export default {
             try {
                 if (await estudo.arrumar()) return; // apagou o baralho dos 5 minutos: a lista vai ser refeita
                 const novos = await fotografar();
+                novos.volta = await voltaDepois();
+                acordarEm(novos.volta);
                 novos.acerto = await conferirTempo(novos);
+                novos.ritmoDosNovos = await escolha.resumo(novos).catch(() => null);
                 if (minha !== rodada) return;
                 dados = novos;
                 desenhar();
                 void janelas.sairDoPadrao(dados);
-                if (dados.total) await ajustes.cuidarDoMotor(dados.revisoes);
+                if (dados.total) {
+                    await ajustes.cuidarDoMotor(dados.revisoes);
+                    await ajustes.cuidarDosPassos();
+                }
                 await perguntarSeFalta();
             } catch (erro) {
                 console.error("Modo simples:", erro);
@@ -313,6 +363,7 @@ export default {
         api.setConfigAction(() => void ajustes.abrir());
         api.onUnload(() => {
             rodada++;
+            clearTimeout(despertador);
             Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null, aoLigarCriar: null, aoMudarGrupo: null });
             document.removeEventListener("click", aoBaixar, true);
             document.removeEventListener("visibilitychange", aoVoltarAoApp);

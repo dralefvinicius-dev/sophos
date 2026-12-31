@@ -1,0 +1,115 @@
+/*
+ * Quantos cartões novos por dia: a pessoa escolhe, por deck ou para todos, e vê a conta antes de salvar.
+ * Grava o limite do próprio deck, um recurso do Anki, que vale acima da configuração e do plano da prova.
+ * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
+ */
+import { botao, cartoes, dias, h, n, plural, ponte } from "./comum.js";
+import { comNovos, contaDosNovos, revisoesPara } from "./modo-simples-contas.js";
+
+const quieto = { alertOnError: false }, OPCOES = [10, 15, 20, 30], TODOS = "todos";
+
+export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMudar }) {
+    const { backend } = api;
+
+    const achar = (lista, did) => lista.reduce((t, b) => t ?? (b.did === did ? b : achar(b.filhos, did)), undefined);
+    const comFilhos = (b) => [b, ...b.filhos.flatMap(comFilhos)];
+    async function limiteDe(b) {
+        const u = await backend.getDeckConfigsForUpdate({ did: BigInt(b.did) }, quieto), c = u.allConfig.map((x) => x.config).find((x) => x.id === u.currentDeck.configId);
+        return { q: u.currentDeck.limits?.new ?? c.config.newPerDay, id: String(c.id), revisoes: c.config.reviewsPerDay };
+    }
+    /** "4 em cada deck", "20 no deck" ou "varia por deck", para a linha da tela Hoje. */
+    async function resumo(foto) {
+        const alvos = comNovos(foto.baralhos), qs = (await Promise.all(alvos.map(limiteDe))).map((x) => x.q);
+        if (!qs.length) return null;
+        return new Set(qs).size > 1 ? `${n(qs.reduce((t, x) => t + x, 0))} no total` : qs.length > 1 ? `${n(qs[0])} em cada deck` : n(qs[0]);
+    }
+
+    async function gravar(alvos, q) {
+        const { antesNovos = {} } = ler(), velhos = {};
+        for (const b of alvos.flatMap(comFilhos)) {
+            const deck = await backend.getDeck({ did: BigInt(b.did) }, quieto);
+            if (deck.kind.case !== "normal") continue;
+            // com prova cadastrada, o valor de antes é o que havia antes do plano
+            const doPlano = ponte.novosDoPlano?.era(b.did);
+            velhos[b.did] = doPlano !== undefined ? doPlano : deck.kind.value.newLimit ?? null;
+            deck.kind.value.newLimit = q;
+            await backend.updateDeck(deck, quieto);
+        }
+        guardar({ antesNovos: { ...velhos, ...antesNovos } });
+        // os novos só entram se couberem no limite de revisões
+        for (const [id, revisoes] of new Map((await Promise.all(alvos.map(limiteDe))).map((x) => [x.id, x.revisoes]))) {
+            const cabe = revisoesPara(q, revisoes);
+            if (cabe > revisoes) await ajustes.aplicar({ id, novo: false, lembrarAntes: true, mudancas: { reviewsPerDay: cabe } });
+        }
+    }
+    async function devolver(alvos) {
+        const { antesNovos = {} } = ler(), resto = { ...antesNovos }, dids = alvos.flatMap(comFilhos).map((b) => b.did).filter((d) => d in antesNovos);
+        for (const did of dids) {
+            const deck = await backend.getDeck({ did: BigInt(did) }, quieto);
+            if (deck.kind.case === "normal") {
+                deck.kind.value.newLimit = antesNovos[did] ?? undefined;
+                await backend.updateDeck(deck, quieto);
+            }
+            delete resto[did];
+        }
+        guardar({ antesNovos: resto });
+        await ponte.novosDoPlano?.devolver(dids);
+    }
+
+    async function abrir(escopo = TODOS) {
+        const foto = await fotografar(), decks = comNovos(foto.baralhos), um = escopo === TODOS ? null : achar(foto.baralhos, escopo);
+        if (!decks.length) return void api.dialogs.showWarning("Não há cartões novos nos seus decks.");
+        const lista = um && !decks.includes(um) ? [um, ...decks] : decks, limites = new Map(await Promise.all(lista.map(async (b) => [b.did, (await limiteDe(b)).q])));
+        let vale = um?.did ?? (decks.length > 1 ? TODOS : decks[0].did), q = 0;
+        const alvos = () => (vale === TODOS ? decks : lista.filter((b) => b.did === vale));
+
+        const campo = h("input", { type: "number", inputmode: "numeric", min: 0, max: 999, "aria-label": "Novos por dia" });
+        const fichas = h("div", { class: "ms-fichas", role: "group", "aria-label": "Sugestões" }, OPCOES.map((v) => h("button", { type: "button", "data-q": v, onclick: () => por(v) }, String(v))));
+        const conta = h("div", { class: "pe-ls", role: "status" }), aviso = h("p", { class: "pe-s", style: "margin:0 4px" });
+        const linha = (a, b, sub) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a, sub && h("small", null, sub)), h("span", { class: "pe-v" }, b));
+        const min = (x) => `${n(Math.max(1, Math.round(x)))} min`;
+        function por(v, digitando = false) {
+            q = Math.min(999, Math.max(0, Math.round(Number(v) || 0)));
+            if (!digitando) campo.value = q;
+            for (const f of fichas.children) f.setAttribute("aria-pressed", String(Number(f.dataset.q) === q));
+            const a = alvos(), r = contaDosNovos(a.map((b) => b.total - b.vistos), q, foto.segundos);
+            const geral = decks.length > 1 && vale !== TODOS ? contaDosNovos(decks.map((b) => b.total - b.vistos), decks.map((b) => (b.did === vale ? q : limites.get(b.did))), foto.segundos) : null;
+            conta.replaceChildren(...(q ? [
+                a.length > 1 && linha("Novos por dia", n(r.novos), `${n(q)} em cada um dos ${n(a.length)} decks`),
+                linha("Você vê todos em", dias(r.dias), `Faltam ${cartoes(r.faltam)}`),
+                linha("Revisões que voltam", `até ${n(r.revisoes)} por dia`, "Cada cartão visto volta várias vezes"),
+                linha("Tempo no dia mais cheio", `cerca de ${min(r.minutos)}`, geral && `Com os outros decks: ${n(geral.novos)} novos, cerca de ${min(geral.minutos)}`),
+            ] : [linha("Cartões novos", "nenhum", "Só as revisões aparecem")]).filter(Boolean));
+            const total = geral ?? r;
+            aviso.textContent = total.novos > 30 ? `São ${n(total.novos)} novos por dia somando tudo. Passando de 30, as revisões se acumulam e fica mais fácil atrasar. Você pode salvar assim mesmo.` : "";
+            aviso.hidden = !aviso.textContent;
+        }
+        campo.oninput = () => por(campo.value, true);
+        campo.onchange = () => por(campo.value);
+        const restaurar = botao("Voltar ao número de antes", () => void fazer(() => devolver(alvos())), "q");
+        const trocar = () => {
+            restaurar.hidden = !alvos().flatMap(comFilhos).some((b) => b.did in (ler().antesNovos ?? {}));
+            por(vale === TODOS ? Math.max(...decks.map((b) => limites.get(b.did))) : limites.get(vale));
+        };
+        const seletor = lista.length > 1 && h("select", { "aria-label": "Vale para", onchange: (e) => { vale = e.target.value; trocar(); } }, decks.length > 1 && h("option", { value: TODOS }, `Os ${n(decks.length)} decks`), lista.map((b) => h("option", { value: b.did }, b.nome)));
+        if (seletor) seletor.value = vale;
+        const salvar = botao("Salvar", () => void fazer(() => gravar(alvos(), q)));
+        async function fazer(fn) {
+            salvar.disabled = restaurar.disabled = true;
+            try {
+                await fn();
+                folha.fechar();
+            } catch (erro) {
+                salvar.disabled = restaurar.disabled = false;
+                await api.dialogs.showError(erro);
+            }
+            await aoMudar();
+        }
+        trocar();
+        folha.abrir("Novos por dia",
+            h("div", { class: "pe-ls" }, seletor && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Vale para"), seletor),
+                h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Quantidade"), h("div", { class: "ms-passo" }, h("button", { type: "button", "aria-label": "Diminuir", onclick: () => por(q - 1) }, "−"), campo, h("button", { type: "button", "aria-label": "Aumentar", onclick: () => por(q + 1) }, "+")))),
+            fichas, conta, aviso, h("div", { class: "pe-pilha" }, salvar, restaurar));
+    }
+    return { abrir, resumo };
+}

@@ -2,14 +2,15 @@
  * Quanto tempo o estudo pede: a mesma conta na tela Hoje, nas perguntas do começo e nas provas.
  * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
  */
-/** Sem histórico: 9 segundos por resposta, e duas respostas no primeiro dia de um cartão novo (os passos de 1 e 10 minutos do Anki). */
-const RESPOSTA = 9, NO_PRIMEIRO_DIA = 2, POUCOS = 20;
+/** Sem histórico: 9 segundos por resposta. O cartão novo pede uma resposta e conta uma e meia: a primeira leitura é mais lenta, e o que foi errado volta em 10 minutos. */
+const RESPOSTA = 9, NO_PRIMEIRO_DIA = 1.5, POUCOS = 20;
 export const PADRAO = { novo: RESPOSTA * NO_PRIMEIRO_DIA, revisao: RESPOSTA };
 const entre = (v, a, b) => Math.min(b, Math.max(a, v));
 
+/** `novos` = respostas em cartões novos, e não cartões: o histórico de quando eles se repetiam não infla a conta. */
 /** Segundos que a pessoa gasta para aprender um cartão novo e para rever um já visto. Com pouco histórico, vale o padrão. */
 export const ritmoDe = ({ msNovos = 0, novos = 0, msRevisoes = 0, revisoes = 0 }) => ({
-    novo: novos >= POUCOS ? entre(msNovos / 1000 / novos, 4, 120) : PADRAO.novo,
+    novo: novos >= POUCOS ? entre((msNovos / 1000 / novos) * NO_PRIMEIRO_DIA, 4, 120) : PADRAO.novo,
     revisao: revisoes >= POUCOS ? entre(msRevisoes / 1000 / revisoes, 2, 60) : PADRAO.revisao,
 });
 

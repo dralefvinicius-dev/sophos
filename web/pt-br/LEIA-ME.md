@@ -82,6 +82,16 @@ dentro de `web`.
   do app, no meio da tela. É só na exibição: o tipo de nota não muda, e cartão com qualquer regra a mais fica como está.
 - **"Deck", e não "baralho":** `pt-br/deck.mjs` troca a palavra nas traduções e mensagens do Anki quando elas chegam à tela.
 
+### Quando o cartão volta e quantos novos por dia
+
+- **Passos vazios com FSRS.** Os passos de fábrica (`learnSteps` 1 e 10 min, `relearnSteps` 10 min) são trocados por listas vazias, uma opção do próprio Anki: quem marca a volta é o FSRS. Um cartão novo pede uma resposta (Difícil 1 dia, Bom 2 dias, Fácil 6 a 9 dias). Passos escolhidos pela pessoa não mudam. Desliga em Ajustes > "Repetir no mesmo dia".
+- **De novo em 10 minutos** (`DE_NOVO` em `modo-simples-contas.js`): usa o "Agendamento personalizado" do Anki (`cardStateCustomizer`), no cartão novo e no antigo. Só entra se o campo estiver vazio. O motor soma até 2 min e meio ao acaso.
+- **Sem adiantar:** a preferência `learnAheadSecs` passa de 1200 para 0. Com a fila vazia, o estudo acaba e avisa a hora da volta; a tela Hoje se refaz sozinha nessa hora.
+- **Ajuste à memória:** o app otimiza o FSRS sozinho ao abrir, com 300 revisões (respostas em outro dia que não o primeiro), e depois a cada 30 dias.
+- **Novos por dia** (`modo-simples-novos.js`): grava o limite do próprio deck, que vale acima da configuração e do plano da prova. "Voltar ao número de antes" devolve ao plano.
+- **Mais novos só hoje:** `extendLimits`, do motor.
+- **Desfazer na troca de deck:** `mergeUndoEntries` junta a troca à última resposta.
+
 ## Extensão "Treino"
 
 Aba Treino, sequência com folgas, níveis e um Progresso em português. Vem ligada; desligar devolve as abas de antes.

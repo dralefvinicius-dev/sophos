@@ -6,7 +6,7 @@
  * e a tela do fim.
  */
 import { botao, cartoes, dias, h, n, ponte, semAtalhos } from "./comum.js";
-import { cabemEm5Min, estiloDeFabrica, estiloSimples, prazo as falarPrazo, textoFalado } from "./modo-simples-contas.js";
+import { aPartirDe, cabemEm5Min, diasParaVerTudo, estiloDeFabrica, estiloSimples, prazo as falarPrazo, textoFalado } from "./modo-simples-contas.js";
 import { minutosDoDia } from "./tempo-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
@@ -32,12 +32,12 @@ const LETRA = `<style>.card{font-family:-apple-system,system-ui,sans-serif;font-
 /** Só para o visual básico que não é o do Anki, que já vem no meio. As listas continuam pela esquerda, para dar para ler. */
 const NO_MEIO = `<style>.card{text-align:center}#qa{text-wrap:balance}#qa ul,#qa ol{text-align:left;text-wrap:wrap}</style>`;
 
-export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha }) {
+export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha, voltaDepois, novosDe, maisNovos }) {
     const { backend, db } = api, raiz = document.documentElement;
     let sessao = null, fim = null, montando = false, saindo = null;
 
     // --- a sessão: um baralho depois do outro, sem juntar nem mover cartões
-    const novaSessao = (dados) => ({ ini: Date.now(), feitos: 0, desfaz: 0, noBaralho: 0, vazios: new Set(), restoFora: 0, pilha: [], ...dados });
+    const novaSessao = (dados) => ({ ini: Date.now(), feitos: 0, desfaz: 0, noBaralho: 0, vazios: new Set(), restoFora: 0, pilha: [], caminho: [], ...dados });
     /** Entre um baralho e outro (e no segundo em que o cartão carrega), a tela já tem a forma do estudo, em vez de ficar vazia. */
     const veu = h("div", { class: "pe ms-veu", "aria-hidden": "true" }, h("div", { class: "ms-cima" }, h("i", { class: "ms-rd" }), h("div", { class: "ms-meio" }, h("div", { class: "ms-pr" })), h("i", { class: "ms-rd" }), h("i", { class: "ms-rd" })),
         h("div", { class: "ms-veu-meio" }, h("i"), h("i"), h("i")), h("div", { class: "ms-veu-pe" }));
@@ -53,14 +53,25 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         (function andar(no) { for (const f of no.children) { por.set(String(f.deckId), f.newCount + f.learnCount + f.reviewCount); andar(f); } })(t);
         return { por, total: t.children.reduce((s, f) => s + f.newCount + f.learnCount + f.reviewCount, 0) };
     }
+    /** Os decks da sessão com os de dentro deles: é onde pode haver cartão esperando a hora de voltar. */
+    async function comOsDeDentro(fila) {
+        const dids = [], raizTudo = await backend.deckTree({ now: 0n }, quieto);
+        (function andar(no, dentro) { for (const f of no.children) { const sim = dentro || fila.includes(String(f.deckId)); if (sim) dids.push(String(f.deckId)); andar(f, sim); } })(raizTudo, false);
+        return dids.length ? dids : fila;
+    }
+    /** Quanto falta nos outros decks da sessão. */
+    const contarFora = (por) => { sessao.restoFora = sessao.fila.filter((d) => d !== sessao.atual && !sessao.vazios.has(d)).reduce((t, d) => t + (por.get(d) ?? 0), 0); };
     /** Abre o próximo baralho da fila que ainda tem cartão. Devolve false quando acabou. */
     async function proximo() {
         const { por } = await pendencias(), did = sessao.fila.find((d) => (por.get(d) ?? 0) > 0 && !sessao.vazios.has(d));
         if (!did) return false;
         sessao.atual = did;
         sessao.noBaralho = 0;
-        sessao.restoFora = sessao.fila.filter((d) => d !== did && !sessao.vazios.has(d)).reduce((t, d) => t + (por.get(d) ?? 0), 0);
+        contarFora(por);
+        // Para o Anki, trocar de deck também se desfaz. Junta a troca à última resposta: o Desfazer volta a ela, e não só ao deck.
+        const resposta = sessao.desfaz ? (await backend.getUndoStatus({}, quieto)).lastStep : 0;
         await backend.setCurrentDeck({ did: BigInt(did) }, quieto);
+        if (resposta) await backend.mergeUndoEntries({ val: resposta }, quieto);
         api.main.moveToState("review");
         return true;
     }
@@ -185,12 +196,13 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     function andamento() {
         const resto = [...document.querySelectorAll(".reviewer-bar .show-answer .stattxt span")].reduce((t, x) => t + (Number(x.textContent) || 0), 0);
         if (document.querySelector(".reviewer-bar .show-answer")) sessao.resto = resto;
-        // o cartão que volta hoje continua na conta: por isso é "faltam", e não "2 de 21"
+        // o errado que ainda espera a hora sai da conta e aparece à parte: "faltam 3, 1 volta às 18:08"
         const voltam = Number(document.querySelector(".reviewer-bar .show-answer .stattxt .learn-count")?.textContent) || 0, faltam = (sessao.resto ?? 0) + sessao.restoFora;
         const total = sessao.feitos + faltam, tempo = sessao.tipo === "cinco" ? Math.min(1, (Date.now() - sessao.ini) / CINCO) : 0;
         barra.style.width = `${sessao.tipo === "cinco" ? Math.max(3, tempo * 100) : total ? Math.max(2, (sessao.feitos / total) * 100) : 0}%`;
         nome.textContent = sessao.baralho ? `${sessao.baralho}, ` : "";
-        numero.textContent = sessao.tipo === "cinco" ? `cartão ${n(sessao.feitos + 1)}` : `${faltam === 1 ? "falta" : "faltam"} ${n(faltam)}${voltam && voltam < faltam ? `, ${n(voltam)} já ${voltam === 1 ? "visto" : "vistos"}` : ""}`;
+        const espera = sessao.espera ? `, ${n(sessao.espera.q)} ${sessao.espera.q === 1 ? "volta" : "voltam"} ${aPartirDe(sessao.espera.q, sessao.espera.hora)}` : "";
+        numero.textContent = sessao.tipo === "cinco" ? `cartão ${n(sessao.feitos + 1)}` : `${faltam === 1 ? "falta" : "faltam"} ${n(faltam)}${espera || (voltam && voltam < faltam ? `, ${n(voltam)} já ${voltam === 1 ? "visto" : "vistos"}` : "")}`;
         desfazer.disabled = !sessao.desfaz;
     }
     const grande = (texto, ease, classe) => {
@@ -218,7 +230,10 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         if (!encaixar()) return;
         sessao.doFiltro = sessao.filtro && card.originalDeckId ? { cid: String(card.id), casa: String(card.originalDeckId), novo: card.ctype === 0 } : null;
         if (casa) sessao.baralho = (await backend.getDeck({ did: casa }, quieto)).name.split("::").at(-1);
+        sessao.dids ??= await comOsDeDentro(sessao.fila);
+        const espera = await voltaDepois(sessao.dids);
         if (api.reviewer.card !== card || !sessao) return;
+        sessao.espera = espera;
         await Promise.resolve();
         pintarComoCartao();
         acoes.dataset.botoes = "1";
@@ -233,7 +248,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
             const quatro = ler().botoes === 4;
             acoes.dataset.botoes = quatro ? "4" : "2";
             acoes.replaceChildren(...(quatro
-                ? [["De novo", 1, "no"], ["Difícil", 2, "dif"], ["Bom", 3, "ok"], ["Fácil", 4, "fac"]].filter(([, e]) => existe(e)).map((b) => grande(...b))
+                ? [h("span", { class: "ms-leg" }, "Errei"), h("span", { class: "ms-leg tres" }, "Acertei, e foi"), ...[["De novo", 1, "no"], ["Difícil", 2, "dif"], ["Bom", 3, "ok"], ["Fácil", 4, "fac"]].filter(([, e]) => existe(e)).map((b) => grande(...b))]
                 : [grande("Errei", 1, "no"), grande("Acertei", 3, "ok")]));
         });
     }
@@ -284,16 +299,29 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
                 await apagarFiltro(s.filtro);
             }
             if (!s.feitos) return void api.main.reset();
-            const [foto, r, errados] = await Promise.all([fotografar(), db.first("select count(distinct cid), sum(time), sum(ease>1), count(*) from revlog where id>=? and ease>0", s.ini), db.all("select distinct cid from revlog where id>=? and ease=1", s.ini)]);
+            const [foto, r, errados, notas] = await Promise.all([fotografar(), db.first("select count(distinct cid), sum(time) from revlog where id>=? and ease>0", s.ini), db.all("select distinct cid from revlog where id>=? and ease=1", s.ini),
+                // cada cartão conta uma vez: errou se levou algum De novo; senão, vale o último botão
+                db.all("select e, count(*) from (select cid, ease e, max(id) from revlog where id>=?1 and ease>0 and cid not in (select cid from revlog where id>=?1 and ease=1) group by cid) group by e order by e", s.ini)]);
             const treinar = ponte.treino && errados.length > 0, ritmo = foto.ritmo;
-            const falta = foto.soma.falta, amanha = falta ? null : await cargaDeAmanha(foto), [vistos, ms, certos, respostas] = r.map((x) => Number(x ?? 0));
-            const linha = (a, b) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a), h("span", { class: "pe-v" }, b));
+            const falta = foto.soma.falta, volta = await voltaDepois(), amanha = falta ? null : await cargaDeAmanha(foto), [vistos, ms] = r.map((x) => Number(x ?? 0));
+            const linha = (a, b, sub) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a, sub && h("small", null, sub)), h("span", { class: "pe-v" }, b));
+            const quatro = ler().botoes === 4, comoFoi = notas.map(([e, q]) => `${["", "", "Difícil", "Bom", "Fácil"][Number(e)]} ${n(Number(q))}`).join(", ");
+            // só um deck, e ele acabou: quem quer continuar nele libera mais novos aqui
+            const achar = (l) => l.reduce((t, b) => t ?? (b.did === s.fila[0] ? b : achar(b.filhos)), undefined), deck = s.tipo === "baralho" && s.fila.length === 1 ? achar(foto.baralhos) : undefined;
+            const maisDele = deck && !deck.falta && !deck.filtrado && (await novosDe(deck)) > 0;
+            // "por hoje" não é a matéria inteira: aqui aparece quanto dela já foi visto e quando os novos acabam
+            let materia = null;
+            if (deck && !deck.filtrado && deck.total) {
+                const u = deck.filhos.length ? null : await backend.getDeckConfigsForUpdate({ did: BigInt(deck.did) }, quieto);
+                const porDia = u ? u.currentDeck.limits?.new ?? u.allConfig.map((x) => x.config).find((c) => c.id === u.currentDeck.configId).config.newPerDay : 0;
+                materia = linha(`${deck.nome}, no total`, `${n(deck.vistos)} de ${n(deck.total)}`, deck.vistos >= deck.total ? "Você já viu todos. Agora são só revisões" : porDia ? `Com ${n(porDia)} por dia, vê todos em ${dias(diasParaVerTudo(deck.total - deck.vistos, porDia))}` : "Cartões já vistos");
+            }
             fim = h("dialog", { class: "pe ms-fim", "aria-label": falta ? "Boa!" : "Pronto por hoje", onkeydown: semAtalhos, onclose: () => { fim?.remove(); fim = null; } },
                 h("div", { class: "ms-fim-meio" }, h("div", { class: "ms-ok grande" }, icone("ok")), h("h1", { tabindex: "-1" }, falta ? "Boa!" : "Pronto por hoje"),
-                    h("p", null, !falta ? "Você fechou os cartões do dia." : s.tipo === "baralho" && s.nome ? `Você fechou ${s.nome} por hoje.` : `Você estudou ${cartoes(vistos)}.`),
-                    h("div", { class: "pe-ls" }, linha("Cartões", n(vistos)), linha("Acertos", `${Math.round((certos / Math.max(1, respostas)) * 100)}%`), linha("Tempo", `${Math.max(1, Math.round(ms / 60000))} min`), ritmo ? linha("Sequência", ritmo.hojeConta ? dias(ritmo.dias) : `faltam ${n(ritmo.faltam)} hoje`) : !ponte.treino && linha("Sequência", dias(foto.sequencia.dias)), ritmo && linha("Nível", `${n(ritmo.nivel)}, faltam ${cartoes(ritmo.falta)}`),
-                        falta ? linha("Ainda faltam hoje", `${cartoes(falta)}, ${minutosDoDia(foto.soma, foto.segundos)} min`) : linha("Amanhã", amanha.falta ? `cerca de ${cartoes(amanha.falta)}, ${minutosDoDia(amanha, foto.segundos)} min` : "nada marcado"))),
-                h("div", { class: "ms-fim-pe" }, treinar && botao(errados.length === 1 ? "Treinar o que errei" : `Treinar os ${n(errados.length)} que errei`, () => { telaMudou(); fim?.close(); ponte.treino?.treinarErros(errados.map(([c]) => String(c))); }, "q"), botao("Concluir", () => { telaMudou(); fim?.close(); })));
+                    h("p", null, !falta ? "Você respondeu todos os cartões de hoje." : s.tipo === "baralho" && s.nome ? `Você respondeu tudo o que ${s.nome} tinha para hoje.` : `Você estudou ${cartoes(vistos)}.`),
+                    h("div", { class: "pe-ls" }, linha("Cartões", n(vistos)), linha("Acertei", n(vistos - errados.length), quatro && comoFoi), linha("Errei", n(errados.length), quatro && errados.length > 0 && "Marcados De novo"), linha("Tempo", `${Math.max(1, Math.round(ms / 60000))} min`), ritmo ? linha("Sequência", ritmo.hojeConta ? dias(ritmo.dias) : `faltam ${n(ritmo.faltam)} hoje`) : !ponte.treino && linha("Sequência", dias(foto.sequencia.dias)), ritmo && linha("Nível", `${n(ritmo.nivel)}, faltam ${cartoes(ritmo.falta)}`),
+                        materia, volta && linha("Ainda volta", volta.texto), falta ? linha("Ainda faltam hoje", `${cartoes(falta)}, ${minutosDoDia(foto.soma, foto.segundos)} min`) : linha("Amanhã", amanha.falta ? `cerca de ${cartoes(amanha.falta)}, ${minutosDoDia(amanha, foto.segundos)} min` : "nada marcado"))),
+                h("div", { class: "ms-fim-pe" }, treinar && botao(errados.length === 1 ? "Treinar o que errei" : `Treinar os ${n(errados.length)} que errei`, () => { telaMudou(); fim?.close(); ponte.treino?.treinarErros(errados.map(([c]) => String(c))); },  "q"), maisDele && botao("Ver mais novos", () => { telaMudou(); fim?.close(); void maisNovos(deck); }, "q"), botao("Concluir", () => { telaMudou(); fim?.close(); })));
             document.body.append(fim);
             fim.showModal();
             fim.querySelector("h1").focus({ preventScroll: true });
@@ -313,6 +341,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         if (!sessao) return;
         sessao.feitos++;
         sessao.pilha.push(sessao.doFiltro);
+        sessao.caminho.push(sessao.atual);
         sessao.desfaz++;
         sessao.noBaralho++;
         if (sessao.tipo === "cinco" && Date.now() - sessao.ini >= CINCO) {
@@ -325,6 +354,17 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         sessao.feitos = Math.max(0, sessao.feitos - 1);
         sessao.desfaz = Math.max(0, sessao.desfaz - 1);
         sessao.pilha.pop();
+        const era = sessao.caminho.pop();
+        if (!era || era === sessao.atual) return;
+        // a resposta desfeita é do deck anterior: a sessão volta para ele, e o que tinha aberto continua na fila
+        const s = sessao;
+        s.atual = era;
+        s.vazios.delete(era);
+        void pendencias().then(({ por }) => {
+            if (sessao !== s || s.atual !== era) return;
+            contarFora(por);
+            if (estudando()) andamento();
+        }, console.error);
     });
     api.hooks.stateWillChange.append((novo, velho) => {
         if (velho === "review" && novo === "overview" && sessao && !sessao.terminando) esconder(true);

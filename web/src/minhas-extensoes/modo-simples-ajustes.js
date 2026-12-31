@@ -7,13 +7,14 @@
 import { themeSetting } from "$web/app/theme";
 
 import { avisar, botao, h, plural, semAtalhos, ponte } from "./comum.js";
-import { comNovos, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
+import { comNovos, comPassosDeFabrica, DE_NOVO, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, MARCA_DE_NOVO, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
-const CAMPOS = ["newPerDay", "reviewsPerDay", "desiredRetention", "easyDaysPercentages"];
+const CAMPOS = ["newPerDay", "reviewsPerDay", "desiredRetention", "easyDaysPercentages", "learnSteps", "relearnSteps"];
+const DE_FABRICA = { learnSteps: [1, 10], relearnSteps: [10] }, SEM_PASSOS = { learnSteps: [], relearnSteps: [] };
 
-export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPerguntas }) {
+export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPerguntas, escolherNovos }) {
     const { backend, db } = api;
     let tela = null, escolhido = null, fila = Promise.resolve();
 
@@ -29,13 +30,18 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
     async function salvar(id, mudancas, { lembrarAntes = true, ligarFsrs = false } = {}) {
         const { did, u } = await lerPresets(), presets = u.allConfig.map((x) => x.config), alvo = presets.find((c) => String(c.id) === id), dele = presets.find((c) => c.id === u.currentDeck.configId);
         if (!alvo) return;
-        const { antes = {} } = ler(), velhos = valores(alvo);
+        const velhos = valores(alvo);
         Object.assign(alvo.config, mudancas);
         await backend.updateDeckConfigs({
             targetDeckId: did, configs: [...(alvo === dele ? [] : [alvo]), dele], removedConfigIds: [], mode: 0, cardStateCustomizer: u.cardStateCustomizer, limits: u.currentDeck.limits,
             newCardsIgnoreReviewLimit: u.newCardsIgnoreReviewLimit, fsrs: u.fsrs || ligarFsrs, applyAllParentLimits: u.applyAllParentLimits, fsrsReschedule: false, fsrsHealthCheck: u.fsrsHealthCheck,
         }, quieto);
-        if (lembrarAntes && !antes[id]) guardar({ antes: { ...antes, [id]: velhos } });
+        if (lembrarAntes) lembrar({ [id]: velhos });
+    }
+    /** Os valores de antes da primeira mudança. Quem guardou numa versão antiga do app só ganha os campos que faltam. */
+    function lembrar(velhos) {
+        const { antes = {} } = ler();
+        guardar({ antes: { ...antes, ...Object.fromEntries(Object.entries(velhos).map(([id, v]) => [id, { ...v, ...antes[id] }])) } });
     }
     function gravar(id, mudancas, lembrarAntes = true) {
         fila = fila.then(() => salvar(id, mudancas, { lembrarAntes })).catch(async (erro) => {
@@ -80,6 +86,44 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
                 limits: u.currentDeck.limits, newCardsIgnoreReviewLimit: u.newCardsIgnoreReviewLimit, fsrs: true, applyAllParentLimits: u.applyAllParentLimits, fsrsReschedule: false, fsrsHealthCheck: false,
             }, quieto);
             if (otimizar) guardar({ otimizado: Date.now() });
+        }).catch((erro) => console.error("Modo simples:", erro));
+        return fila;
+    }
+    /**
+     * O cartão novo volta em dias, e quem marca é o FSRS. Com os passos de fábrica (1 e 10 minutos), "Difícil" repete o
+     * mesmo passo para sempre, e um deck com poucos novos fica girando nos mesmos cartões. Só os passos de fábrica
+     * são trocados: quem escolheu os seus, ou pediu para repetir no mesmo dia, fica com eles.
+     */
+    function cuidarDosPassos() {
+        fila = fila.then(naoAdiantar).catch((erro) => console.error("Modo simples:", erro));
+        if (ler().repetir) return acertarDeNovo();
+        fila = fila.then(async () => {
+            const { did, u } = await lerPresets(), presets = u.allConfig.map((x) => x.config), alvos = presets.filter((c) => comPassosDeFabrica(c.config));
+            if (!u.fsrs || !alvos.length) return;
+            const dele = presets.find((c) => c.id === u.currentDeck.configId), velhos = Object.fromEntries(alvos.map((c) => [String(c.id), valores(c)]));
+            for (const c of alvos) Object.assign(c.config, SEM_PASSOS);
+            await backend.updateDeckConfigs({
+                targetDeckId: did, configs: [...alvos.filter((c) => c !== dele), dele], removedConfigIds: [], mode: 0, cardStateCustomizer: u.cardStateCustomizer, limits: u.currentDeck.limits,
+                newCardsIgnoreReviewLimit: u.newCardsIgnoreReviewLimit, fsrs: u.fsrs, applyAllParentLimits: u.applyAllParentLimits, fsrsReschedule: false, fsrsHealthCheck: u.fsrsHealthCheck,
+            }, quieto);
+            lembrar(velhos);
+        }).catch((erro) => console.error("Modo simples:", erro));
+        return acertarDeNovo();
+    }
+    /** De fábrica, com a fila vazia, o Anki adianta em até 20 minutos quem ainda ia voltar: "10 min" virava "agora". */
+    async function naoAdiantar() {
+        const p = await backend.getPreferences({}, quieto);
+        if (p.scheduling?.learnAheadSecs !== 1200) return;
+        p.scheduling.learnAheadSecs = 0;
+        await backend.setPreferences(p, quieto);
+    }
+    /** Põe ou tira o De novo em 10 minutos. Quem já tem um agendamento personalizado seu, ou passos seus, fica como está. */
+    function acertarDeNovo() {
+        fila = fila.then(async () => {
+            const { u } = await lerPresets(), atual = u.cardStateCustomizer, nosso = atual.includes(MARCA_DE_NOVO);
+            if (atual.trim() && !nosso) return;
+            const quer = u.fsrs && !ler().repetir && u.allConfig.every((x) => !x.config.config.learnSteps.length && !x.config.config.relearnSteps.length) ? DE_NOVO : "";
+            if (quer !== atual) await backend.setConfigJson({ key: "cardStateCustomizer", valueJson: new TextEncoder().encode(JSON.stringify(quer)), undoable: false }, quieto);
         }).catch((erro) => console.error("Modo simples:", erro));
         return fila;
     }
@@ -137,13 +181,19 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         const restaurar = botao("Voltar aos valores de antes", async () => {
             const { antes = {} } = ler(), { [id]: velho, ...resto } = antes;
             await gravar(id, velho, false);
-            guardar({ antes: resto });
+            guardar({ antes: resto, ...(velho.learnSteps?.length && { repetir: true }) });
+            await cuidarDosPassos();
             await atualizar();
         }, "q");
         restaurar.hidden = !cfg.antes?.[id];
         const mudar = (m) => gravar(id, m).then(() => { restaurar.hidden = !ler().antes?.[id]; });
+        const repete = h("input", { type: "checkbox", switch: "", class: "ms-chave", "aria-label": "Repetir no mesmo dia", onchange: () => {
+            guardar({ repetir: repete.checked });
+            void mudar(repete.checked ? DE_FABRICA : SEM_PASSOS).then(cuidarDosPassos);
+        } });
+        repete.checked = c.learnSteps.length > 0;
         const retencoes = [...new Set([80, 85, 88, 90, 92, 95, porcento])].sort((a, b) => a - b).map((v) => [String(v), `${v}%`]);
-        const nota = h("p", { class: "pe-ft" }), notaBotoes = () => { nota.textContent = ler().botoes === 4 ? "De novo: esqueci. Difícil, Bom e Fácil contam como acerto. Se esqueceu, nunca use Difícil." : "Errei grava De novo e Acertei grava Bom. Você decide mais rápido, e o Anki calcula a data do mesmo jeito."; };
+        const nota = h("p", { class: "pe-ft" }), notaBotoes = () => { nota.textContent = ler().botoes === 4 ? "De novo: errei ou não lembrei. Difícil, Bom e Fácil: acertei, com mais ou menos esforço. Se errou, não use Difícil." : "Errei grava De novo e Acertei grava Bom. Você decide mais rápido, e o Anki calcula a data do mesmo jeito."; };
         const segmento = h("div", { class: "pe-sg ms-doisbt", role: "group", "aria-label": "Quantidade de botões" }, [2, 4].map((q) => h("button", { type: "button", "aria-pressed": String(ler().botoes === q), onclick: (e) => {
             guardar({ botoes: q, escolheuBotoes: true });
             for (const b of e.currentTarget.parentNode.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
@@ -154,14 +204,15 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             h("header", { class: "ms-cab" }, h("button", { type: "button", class: "ms-rd", "aria-label": "Voltar", onclick: fechar }, icone("volta")), h("h1", { tabindex: "-1" }, "Ajustes")),
             usados.length > 1 && h("div", { class: "pe-ls", style: "margin-bottom:12px" }, linha("Vale para", lista("Vale para", usados.map((x) => [String(x.config.id), `${x.config.name} (${plural(x.useCount, "deck", "decks")})`]), id, (v) => { escolhido = v; void atualizar(); }))),
             h("div", { class: "pe-ls" },
-                linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada deck"),
+                comLimite.length ? abre("Novos por dia", escolherNovos, "Escolha por deck ou para todos") : linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada deck"),
                 linha("Revisões por dia", passo("revisões por dia", c.reviewsPerDay, 0, 9999, 10, (v) => void mudar({ reviewsPerDay: v })), "Em cada deck"),
                 linha("Lembrar de", u.fsrs ? lista("Lembrar de", retencoes, String(porcento), (v) => void mudar({ desiredRetention: Number(v) / 100 })) : h("button", { type: "button", class: "ms-ligar", onclick: (e) => void ligarFsrs(e.currentTarget, id, c.desiredRetention) }, "Ligar"), u.fsrs ? "Quanto maior, mais revisões" : "FSRS desligado. Ele calcula melhor a hora de cada cartão voltar"),
                 linha("Botões", segmento)),
             nota,
             comLimite.length > 0 && h("p", { class: "pe-aviso" }, `${comLimite.slice(0, 3).join(", ")}${comLimite.length > 3 ? ` e mais ${comLimite.length - 3}` : ""}: ${comLimite.length === 1 ? "tem limite próprio, que vale" : "têm limite próprio, que vale"} no lugar destes. O Plano de estudo usa esse limite.`),
             h("div", { class: "pe-hd" }, "Motor do Anki"),
-            h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "FSRS sempre ligado e otimizado", h("small", null, estadoDoMotor)), motor)),
+            h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "FSRS sempre ligado e otimizado", h("small", null, estadoDoMotor)), motor),
+                u.fsrs && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Repetir no mesmo dia", h("small", null, "Desligado, cada cartão novo pede uma resposta e volta em dias. Só o De novo volta em 10 minutos")), repete)),
             h("div", { class: "pe-hd" }, "Dias leves"),
             h("div", { class: "pe-ls" }, h("p", { class: "pe-s", style: "padding:14px 16px 8px" }, "Menos revisões nos dias marcados. Vale para as próximas respostas, não para o que já está marcado."),
                 h("div", { class: "ms-semana" }, DIAS_DA_SEMANA.map((d, i) => h("button", { type: "button", "aria-label": d, "aria-pressed": String(leves[i]), onclick: (e) => {
@@ -210,5 +261,5 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         document.activeElement?.blur?.();
         tela.close();
     }
-    return { abrir, fechar, atualizar, aplicar, avancadas, valores: atuais, presetsDe, principal, cuidarDoMotor };
+    return { abrir, fechar, atualizar, aplicar, avancadas, valores: atuais, presetsDe, principal, cuidarDoMotor, cuidarDosPassos };
 }

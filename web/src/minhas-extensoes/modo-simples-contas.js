@@ -2,7 +2,7 @@
  * Contas do Modo simples. Só números: nada aqui lê ou muda a coleção.
  * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
  */
-import { novosNoTempo } from "./tempo-contas.js";
+import { minutosDoRitmo, novosNoTempo, revisoesPorNovo } from "./tempo-contas.js";
 
 export const DIAS_DA_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
 
@@ -105,7 +105,53 @@ export function prazo(texto) {
     if (!numero) return t;
     const um = Number(numero.replace(",", ".")) === 1, limpa = unidade.replace(/\((s|es)\)$/, "");
     const nomes = { s: "s", seg: "s", min: "min", h: um ? "hora" : "horas", hora: um ? "hora" : "horas", d: um ? "dia" : "dias", dia: um ? "dia" : "dias", "mês": um ? "mês" : "meses", mo: um ? "mês" : "meses", ano: um ? "ano" : "anos", a: um ? "ano" : "anos" };
-    return `${menos}${numero} ${nomes[limpa] ?? limpa}`;
+    // "5,1 horas" é precisão que não ajuda ninguém
+    const redondo = /^h/.test(limpa) && Number(numero.replace(",", ".")) >= 1.5 ? String(Math.round(Number(numero.replace(",", ".")))) : numero;
+    return `${menos}${redondo} ${nomes[limpa] ?? limpa}`;
+}
+/** Os passos que o Anki traz de fábrica: 1 e 10 minutos no cartão novo, 10 minutos no que foi esquecido. */
+export const comPassosDeFabrica = ({ learnSteps, relearnSteps }) => String(learnSteps) === "1,10" && String(relearnSteps) === "10";
+/**
+ * O que um número de novos por dia pede: em quantos dias acabam, e quantas revisões e minutos no dia mais cheio.
+ * `restam`: cartões novos de cada deck. `cada`: um número só, ou um por deck.
+ */
+export function contaDosNovos(restam, cada, segundos) {
+    const partes = restam.map((r, i) => ({ r, q: Math.min(r, Array.isArray(cada) ? cada[i] : cada) })).filter((x) => x.q > 0).map(({ r, q }) => ({ q, d: diasParaVerTudo(r, q) }));
+    const soma = (f) => partes.reduce((t, x) => t + f(x), 0);
+    return {
+        novos: soma((x) => x.q), faltam: restam.reduce((t, r) => t + r, 0), dias: Math.max(0, ...partes.map((x) => x.d)),
+        revisoes: Math.round(soma((x) => x.q * revisoesPorNovo(x.d))), minutos: soma((x) => minutosDoRitmo(x.q, segundos, x.d)),
+    };
+}
+/** "volta às 21:40", "2 voltam a partir das 21:40": quando há mais de um, a hora é a do primeiro. */
+export const aPartirDe = (q, hora) => (q > 1 && hora.startsWith("às ") ? `a partir das ${hora.slice(3)}` : hora);
+/** Em quantos dias os cartões novos de um deck acabam, vendo `porDia`. */
+export const diasParaVerTudo = (faltam, porDia) => Math.ceil(faltam / Math.max(1, porDia));
+/**
+ * De novo em 10 minutos; Difícil, Bom e Fácil em dias. É o "Agendamento personalizado" do próprio Anki, para decks
+ * sem passos: os dias continuam sendo os do FSRS, só o prazo do erro muda (sem isto, 5 horas no novo e 1 dia no antigo).
+ */
+export const MARCA_DE_NOVO = "Sophos: De novo volta em 10 minutos";
+export const DE_NOVO = `// ${MARCA_DE_NOVO}
+const estado = (s) => s.normal ?? s.filtered?.rescheduling?.originalState;
+const erro = estado(states.again);
+if (erro?.review) {
+    const review = erro.review;
+    delete erro.review;
+    erro.relearning = { review, learning: { remainingSteps: 0, scheduledSecs: 600, elapsedSecs: 0, ...(review.memoryState && { memoryState: review.memoryState }) } };
+} else if (erro?.relearning ?? erro?.learning) (erro.relearning?.learning ?? erro.learning).scheduledSecs = 600;
+for (const s of [states.hard, states.good]) {
+    const certo = estado(s), curto = certo?.relearning?.learning ?? certo?.learning;
+    if (!curto) continue;
+    const memoria = curto.memoryState && { memoryState: curto.memoryState };
+    certo.review = { easeFactor: 2.5, lapses: 0, leeched: false, ...certo.relearning?.review, ...memoria, elapsedDays: 0, scheduledDays: 1 };
+    delete certo.relearning;
+    delete certo.learning;
+}`;
+/** A hora em que volta o que foi errado: "às 21:40" ou, depois da meia-noite, "amanhã". */
+export function horaDaVolta(ms, agora) {
+    const d = new Date(ms), mesmoDia = d.toDateString() === new Date(agora).toDateString();
+    return mesmoDia ? `às ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "amanhã";
 }
 
 /** O texto de um lado do cartão, para a voz do aparelho ler. */

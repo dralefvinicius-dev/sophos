@@ -166,7 +166,11 @@ export default {
             if (cfg.chance && card.ctype !== 0) {
                 const dados = await api.backend.cardStats({ cid: card.id }, quieto);
                 // a resposta pode chegar depois de você já ter passado de cartão
-                if (api.reviewer.card?.id === card.id) desenhar(dados.fsrsRetrievability, dados.desiredRetention);
+                if (api.reviewer.card?.id === card.id) {
+                    // visto hoje, a chance é sempre perto de 100% e não diz nada: só aparece a partir do dia seguinte
+                    const { nextDayAt } = await api.backend.schedTimingToday({}, quieto), vistoHoje = Number(dados.latestReview ?? 0) >= Number(nextDayAt) - 86400;
+                    if (api.reviewer.card?.id === card.id) desenhar(vistoHoje ? undefined : dados.fsrsRetrievability, dados.desiredRetention);
+                }
             }
         }
         api.hooks.reviewerDidShowQuestion.append(mostrarFaixa);

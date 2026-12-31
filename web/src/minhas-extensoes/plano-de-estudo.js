@@ -45,9 +45,9 @@ export default {
                 b.disabled = false;
             }
         };
-        async function mudar(fn) {
+        async function mudar(fn, opcoes) {
             desfez = false;
-            dados = await motor.mudar(fn);
+            dados = await motor.mudar(fn, opcoes);
             await desenharCasa();
             return dados;
         }
@@ -365,6 +365,14 @@ export default {
         document.addEventListener("visibilitychange", aoAparecer);
         ponte.verProva = (id) => void verProva(id);
         ponte.contaDoComeco = contaDoComeco;
+        // o número de novos escolhido à mão vale mais que o plano, até a pessoa devolver
+        ponte.novosDoPlano = {
+            era: (did) => dados?.estado.base[did]?.new?.era,
+            devolver: async (dids) => {
+                if (!dados?.estado.provas.length && !dados?.estado.recs.length) return;
+                await mudar((e) => { for (const d of dids) for (const guardado of [e.soltos, e.base]) if (guardado[d]) delete guardado[d].new; }, { forcar: true });
+            },
+        };
         ponte.novaProva = (data) => dados && void editarProva(undefined, data || "");
         api.onUnload(() => {
             Object.assign(ponte, { provas: [], verProva: null, novaProva: null, contaDoComeco: null });
