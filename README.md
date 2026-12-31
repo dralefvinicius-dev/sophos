@@ -1,3 +1,19 @@
+# Sophos
+
+<img src="web/static/icons/icone-192.png" width="96" alt="Sophos">
+
+Sophos é uma versão modificada do [Anki Anywhere](https://github.com/ytkimirti/ankianywhere), de ytkimirti,
+que por sua vez é uma versão do [Anki](https://github.com/ankitects/anki). Mudanças feitas em 31/12/2026:
+textos em português, nome e ícone próprios e extensões que funcionam sem internet. Os detalhes estão em
+[web/pt-br/LEIA-ME.md](web/pt-br/LEIA-ME.md).
+
+Não é um produto oficial: não tem ligação com a Ankitects nem com o autor do Anki Anywhere.
+Licença: GNU AGPL, versão 3 ou posterior ([LICENSE](LICENSE)).
+
+O texto abaixo é o do projeto original.
+
+---
+
 # Anki Anywhere
 
 Desktop Anki in your browser. Study your AnkiWeb decks on any computer, phone

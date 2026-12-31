@@ -10,6 +10,8 @@ import { fileURLToPath } from "url";
 import { gzipSync } from "zlib";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 
+import { traduzir } from "./pt-br/traduzir.mjs";
+
 /**
  * The COEP that makes a page cross-origin isolated, which SharedArrayBuffer
  * needs: credentialless where supported, else require-corp (Safari and every
@@ -186,6 +188,7 @@ export default defineConfig(({ mode }) => {
     checkCardOrigin(loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_").VITE_CARD_ORIGIN);
     return {
         plugins: [
+            traduzir(),
             devServerExtras(),
             sveltekit(),
             svg({ svgoOptions: { plugins: [{ name: "cleanupIds", params: { remove: false } }] } }),
@@ -200,7 +203,7 @@ export default defineConfig(({ mode }) => {
             target: "es2022",
             chunkSizeWarningLimit: 4096,
         },
-        worker: { format: "es" },
+        worker: { format: "es", plugins: () => [traduzir()] },
         server: {
             host: "0.0.0.0",
             port: 5173,

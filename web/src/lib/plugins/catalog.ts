@@ -8,6 +8,7 @@
  * "builtin:<id>".
  */
 
+import { minhasExtensoes } from "../../minhas-extensoes";
 import type { Plugin } from "./loader";
 
 export const BUILTIN_PREFIX = "builtin:";
@@ -22,6 +23,7 @@ export interface CatalogEntry {
 }
 
 export const catalog: CatalogEntry[] = [
+    ...minhasExtensoes,
     {
         id: "review-heatmap",
         name: "Review Heatmap",

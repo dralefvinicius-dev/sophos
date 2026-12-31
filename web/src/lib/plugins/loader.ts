@@ -22,6 +22,7 @@ import { getMeta, setMeta } from "../app/profiles";
 import { reviewer } from "../app/reviewer";
 import { reapplyShortcuts } from "../app/shortcuts";
 import * as windows from "../app/windows";
+import { minhasExtensoes } from "../../minhas-extensoes";
 import { BUILTIN_PREFIX, catalogEntry } from "./catalog";
 import { pluginFiles, type PluginFiles } from "./files";
 import { hooks } from "./hooks";
@@ -244,8 +245,24 @@ export async function configurePlugin(url: string): Promise<void> {
     await loaded.get(url)?.configAction?.();
 }
 
+/**
+ * Liga as minhas extensões marcadas com `jaLigada` na primeira vez que o app as
+ * vê. Quem desligar ou remover uma delas não a recebe de novo.
+ */
+function ligarMinhasExtensoes(): void {
+    const vistas = getMeta<string[]>("minhasExtensoesVistas", []);
+    const novas = minhasExtensoes.filter((e) => e.jaLigada && !vistas.includes(e.id));
+    if (novas.length) {
+        const lista = installedPlugins();
+        const urls = novas.map((e) => BUILTIN_PREFIX + e.id).filter((url) => !lista.some((p) => p.url === url));
+        setInstalledPlugins([...lista, ...urls.map((url) => ({ url, enabled: true }))]);
+        setMeta("minhasExtensoesVistas", [...vistas, ...novas.map((e) => e.id)]);
+    }
+}
+
 export async function loadPlugins(): Promise<void> {
     (globalThis as { ankiweb?: unknown }).ankiweb = { registerPlugin: registerGlobal, hooks };
+    ligarMinhasExtensoes();
     for (const entry of installedPlugins()) {
         if (!entry.enabled) {
             continue;
