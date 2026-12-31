@@ -1,0 +1,171 @@
+/*
+ * Modo simples: Ajustes. Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
+ *
+ * Cinco opções, gravadas no mesmo lugar das opções do Anki. Antes da primeira mudança, os
+ * valores de cada configuração ficam guardados para o botão "Voltar aos valores de antes".
+ */
+import { themeSetting } from "$web/app/theme";
+
+import { botao, h, plural, semAtalhos } from "./comum.js";
+import { comNovos, DIAS_DA_SEMANA, gravarDiasLeves, lerDiasLeves, OBJETIVOS, quando } from "./modo-simples-contas.js";
+import { icone } from "./modo-simples-estilo.js";
+
+const quieto = { alertOnError: false };
+const CAMPOS = ["newPerDay", "reviewsPerDay", "desiredRetention", "easyDaysPercentages"];
+
+export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPerguntas }) {
+    const { backend, db } = api;
+    let tela = null, escolhido = null, fila = Promise.resolve();
+
+    const carregar = async () => backend.getDeckConfigsForUpdate({ did: (await backend.getCurrentDeck({}, quieto)).id }, quieto).catch(() => backend.getDeckConfigsForUpdate({ did: 1n }, quieto));
+    const valores = (c) => Object.fromEntries(CAMPOS.map((k) => [k, c.config[k]]));
+    /** Um baralho filtrado não tem configuração: nesse caso, usa qualquer baralho comum. */
+    async function lerPresets() {
+        const atual = (await backend.getCurrentDeck({}, quieto)).id, d = await backend.getDeck({ did: atual }, quieto).catch(() => null);
+        const did = d?.kind.case === "normal" ? atual : 1n;
+        return { did, u: did === atual ? await carregar() : await backend.getDeckConfigsForUpdate({ did }, quieto) };
+    }
+    /** Grava um preset sem trocar o do baralho aberto: o último da lista é o que fica valendo nele. */
+    async function salvar(id, mudancas, { lembrarAntes = true, ligarFsrs = false } = {}) {
+        const { did, u } = await lerPresets(), presets = u.allConfig.map((x) => x.config), alvo = presets.find((c) => String(c.id) === id), dele = presets.find((c) => c.id === u.currentDeck.configId);
+        if (!alvo) return;
+        const { antes = {} } = ler(), velhos = valores(alvo);
+        Object.assign(alvo.config, mudancas);
+        await backend.updateDeckConfigs({
+            targetDeckId: did, configs: [...(alvo === dele ? [] : [alvo]), dele], removedConfigIds: [], mode: 0, cardStateCustomizer: u.cardStateCustomizer, limits: u.currentDeck.limits,
+            newCardsIgnoreReviewLimit: u.newCardsIgnoreReviewLimit, fsrs: u.fsrs || ligarFsrs, applyAllParentLimits: u.applyAllParentLimits, fsrsReschedule: false, fsrsHealthCheck: u.fsrsHealthCheck,
+        }, quieto);
+        if (lembrarAntes && !antes[id]) guardar({ antes: { ...antes, [id]: velhos } });
+    }
+    function gravar(id, mudancas, lembrarAntes = true) {
+        fila = fila.then(() => salvar(id, mudancas, { lembrarAntes })).catch(async (erro) => {
+            console.error(erro);
+            await api.dialogs.showWarning(`Não deu para salvar: ${api.dialogs.errorMessage(erro)}`);
+        });
+        return fila;
+    }
+
+    /** O que as perguntas do começo mostram e gravam. Só numa coleção vazia o FSRS é ligado. */
+    async function atuais(id, baralhos) {
+        const [{ u }, usos] = await Promise.all([lerPresets(), presetsDe(baralhos)]), c = (u.allConfig.find((x) => String(x.config.id) === id) ?? u.allConfig[0]).config;
+        return { id: String(c.id), fsrs: u.fsrs, lembrar: c.config.desiredRetention, novos: c.config.newPerDay, revisoes: c.config.reviewsPerDay, baralhos: usos.filter((x) => x.id === String(c.id)).length };
+    }
+    /** De cada baralho com cartões novos: a configuração que usa e se tem limite só dele. */
+    const presetsDe = (baralhos) => Promise.all(comNovos(baralhos).map(async (b) => {
+        const { value } = (await backend.getDeck({ did: BigInt(b.did) }, quieto)).kind;
+        return { id: String(value.configId), proprio: value.newLimit !== undefined };
+    }));
+    async function aplicar({ id, novo, lembrarAntes, mudancas }) {
+        await fila;
+        await salvar(id, mudancas, { lembrarAntes, ligarFsrs: novo });
+    }
+    async function avancadas() {
+        const { did } = await lerPresets();
+        fechar();
+        void api.actions.openDeckOptions(did);
+    }
+
+    const linha = (texto, controle, nota) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, texto, nota && h("small", null, nota)), controle);
+    const abre = (texto, fn, nota) => h("button", { type: "button", class: "pe-rw", onclick: fn }, h("span", { class: "pe-g" }, texto, nota && h("small", null, nota)), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›"));
+    const lista = (nome, opcoes, valor, mudar) => {
+        const s = h("select", { "aria-label": nome }, opcoes.map(([v, t]) => h("option", { value: v }, t)));
+        s.value = valor;
+        s.onchange = () => mudar(s.value);
+        return s;
+    };
+    /** Menos, número e mais. Só grava quando a pessoa para de tocar. */
+    function passo(nome, valor, de, ate, salto, mudar) {
+        let hora = null;
+        const campo = h("input", { type: "number", inputmode: "numeric", min: de, max: ate, "aria-label": nome, value: valor });
+        const por = (v, ja) => {
+            const x = Math.min(ate, Math.max(de, Math.round(Number(v) || 0)));
+            campo.value = x;
+            clearTimeout(hora);
+            hora = setTimeout(() => mudar(x), ja ? 0 : 500);
+        };
+        campo.onchange = () => por(campo.value, true);
+        return h("div", { class: "ms-passo" }, h("button", { type: "button", "aria-label": `Diminuir ${nome}`, onclick: () => por(Number(campo.value) - salto) }, "−"), campo, h("button", { type: "button", "aria-label": `Aumentar ${nome}`, onclick: () => por(Number(campo.value) + salto) }, "+"));
+    }
+
+    async function montar() {
+        const { u } = await lerPresets(), cfg = ler(), objetivo = OBJETIVOS.find((o) => o.id === cfg.inicio?.objetivo);
+        const usados = u.allConfig.filter((x) => x.useCount > 0 || x.config.id === u.currentDeck.configId);
+        if (!usados.some((x) => String(x.config.id) === escolhido)) escolhido = String([...usados].sort((a, b) => b.useCount - a.useCount)[0].config.id);
+        const preset = usados.find((x) => String(x.config.id) === escolhido).config, c = preset.config, id = escolhido, porcento = Math.round(c.desiredRetention * 100);
+        const nuvem = Number(await db.scalar("select ls from col") ?? 0), ultima = Math.max(cfg.copia ?? 0, nuvem), agora = Date.now(), leves = lerDiasLeves(c.easyDaysPercentages);
+        const comLimite = (await Promise.all((await backend.getDeckNames({ skipEmptyDefault: true, includeFiltered: false }, quieto)).entries.map((e) => backend.getDeck({ did: e.id }, quieto))))
+            .filter((d) => d.kind.case === "normal" && String(d.kind.value.configId) === id && (d.kind.value.newLimit !== undefined || d.kind.value.reviewLimit !== undefined)).map((d) => d.name.split("::").at(-1));
+        const restaurar = botao("Voltar aos valores de antes", async () => {
+            const { antes = {} } = ler(), { [id]: velho, ...resto } = antes;
+            await gravar(id, velho, false);
+            guardar({ antes: resto });
+            await atualizar();
+        }, "q");
+        restaurar.hidden = !cfg.antes?.[id];
+        const mudar = (m) => gravar(id, m).then(() => { restaurar.hidden = !ler().antes?.[id]; });
+        const retencoes = [...new Set([80, 85, 88, 90, 92, 95, porcento])].sort((a, b) => a - b).map((v) => [String(v), `${v}%`]);
+        const nota = h("p", { class: "pe-ft" }), notaBotoes = () => { nota.textContent = ler().botoes === 4 ? "De novo: esqueci. Difícil, Bom e Fácil contam como acerto. Se esqueceu, nunca use Difícil." : "Errei grava De novo e Acertei grava Bom. Você decide mais rápido, e o Anki calcula a data do mesmo jeito."; };
+        const segmento = h("div", { class: "pe-sg ms-doisbt", role: "group", "aria-label": "Quantidade de botões" }, [2, 4].map((q) => h("button", { type: "button", "aria-pressed": String(ler().botoes === q), onclick: (e) => {
+            guardar({ botoes: q });
+            for (const b of e.currentTarget.parentNode.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+            notaBotoes();
+        } }, String(q))));
+        notaBotoes();
+        return [
+            h("header", { class: "ms-cab" }, h("button", { type: "button", class: "ms-rd", "aria-label": "Voltar", onclick: fechar }, icone("volta")), h("h1", { tabindex: "-1" }, "Ajustes")),
+            usados.length > 1 && h("div", { class: "pe-ls", style: "margin-bottom:12px" }, linha("Vale para", lista("Vale para", usados.map((x) => [String(x.config.id), `${x.config.name} (${plural(x.useCount, "baralho", "baralhos")})`]), id, (v) => { escolhido = v; void atualizar(); }))),
+            h("div", { class: "pe-ls" },
+                linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada baralho"),
+                linha("Revisões por dia", passo("revisões por dia", c.reviewsPerDay, 0, 9999, 10, (v) => void mudar({ reviewsPerDay: v })), "Em cada baralho"),
+                linha("Lembrar de", u.fsrs ? lista("Lembrar de", retencoes, String(porcento), (v) => void mudar({ desiredRetention: Number(v) / 100 })) : h("span", { class: "pe-v" }, "FSRS desligado"), u.fsrs ? "Quanto maior, mais revisões" : "Ligue em Opções avançadas para escolher"),
+                linha("Botões", segmento)),
+            nota,
+            comLimite.length > 0 && h("p", { class: "pe-aviso" }, `${comLimite.slice(0, 3).join(", ")}${comLimite.length > 3 ? ` e mais ${comLimite.length - 3}` : ""}: ${comLimite.length === 1 ? "tem limite próprio, que vale" : "têm limite próprio, que vale"} no lugar destes. O Plano de estudo usa esse limite.`),
+            h("div", { class: "pe-hd" }, "Dias leves"),
+            h("div", { class: "pe-ls" }, h("p", { class: "pe-s", style: "padding:14px 16px 8px" }, "Menos revisões nos dias marcados. Vale para as próximas respostas, não para o que já está marcado."),
+                h("div", { class: "ms-semana" }, DIAS_DA_SEMANA.map((d, i) => h("button", { type: "button", "aria-label": d, "aria-pressed": String(leves[i]), onclick: (e) => {
+                    leves[i] = !leves[i];
+                    e.currentTarget.setAttribute("aria-pressed", String(leves[i]));
+                    void mudar({ easyDaysPercentages: gravarDiasLeves(leves, c.easyDaysPercentages) });
+                } }, d[0])))),
+            h("div", { class: "pe-pilha" }, restaurar),
+            h("div", { class: "pe-hd" }, "Seu objetivo"),
+            h("div", { class: "pe-ls" }, abre(objetivo ? `${objetivo.nome}, ${cfg.inicio.minutos} min` : "Objetivo e tempo por dia", () => void fila.then(() => refazerPerguntas(id)), "Ajusta os novos por dia com três perguntas")),
+            h("div", { class: "pe-hd" }, "Aparência"),
+            h("div", { class: "pe-ls" }, linha("Tema", lista("Tema", [["follow", "Igual ao aparelho"], ["light", "Claro"], ["dark", "Escuro"]], localeTema(), (v) => themeSetting.set(v)))),
+            h("div", { class: "pe-hd" }, "Seus dados"),
+            h("div", { class: "pe-ls" }, linha("Última cópia", h("span", { class: "pe-v" }, ultima ? quando(ultima, agora) : "nenhuma"), "Guarde uma antes de apagar o ícone"), abre("Fazer cópia agora", () => { fechar(); void api.actions.onExport(); }, "Baixa a coleção inteira para os Arquivos")),
+            h("div", { class: "pe-hd" }, "Anki"),
+            h("div", { class: "pe-ls" }, abre("Opções avançadas", () => void avancadas(), "A tela completa do Anki"), abre("Estatísticas completas", () => { fechar(); api.actions.onStats(); })),
+        ].filter(Boolean);
+    }
+    function localeTema() {
+        let v = "follow";
+        themeSetting.subscribe((x) => { v = x; })();
+        return v;
+    }
+    async function atualizar() {
+        if (!tela) return;
+        const onde = tela.scrollTop, partes = await montar();
+        tela?.replaceChildren(...partes);
+        tela?.scrollTo(0, onde);
+    }
+    async function abrir() {
+        if (tela) return;
+        telaMudou();
+        tela = h("dialog", { class: "pe ms-pagina", "aria-label": "Ajustes", onkeydown: semAtalhos, onclose: () => { tela?.remove(); tela = null; void fila.then(aoFechar); } });
+        const partes = await montar();
+        tela.append(...partes);
+        document.body.append(tela);
+        tela.showModal();
+        tela.querySelector("h1").focus({ preventScroll: true });
+        telaMudou();
+    }
+    function fechar() {
+        if (!tela) return;
+        telaMudou();
+        document.activeElement?.blur?.();
+        tela.close();
+    }
+    return { abrir, fechar, atualizar, aplicar, avancadas, valores: atuais, presetsDe };
+}

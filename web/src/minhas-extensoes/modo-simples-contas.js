@@ -1,0 +1,88 @@
+/*
+ * Contas do Modo simples. Só números: nada aqui lê ou muda a coleção.
+ * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
+ */
+export const SEGUNDOS_PADRAO = 9;
+export const DIAS_DA_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
+
+/** Segundos por cartão num dia, contando as repetições dele. Com pouco histórico, usa 9. */
+export const ritmo = (ms, cartoes) => (cartoes >= 20 ? Math.min(60, Math.max(2, ms / 1000 / cartoes)) : SEGUNDOS_PADRAO);
+export const minutos = (cartoes, segundos) => (cartoes ? Math.max(1, Math.round((cartoes * segundos) / 60)) : 0);
+/** Quantos cartões cabem em 5 minutos. */
+export const cabemEm5Min = (segundos) => Math.max(5, Math.floor(300 / segundos));
+
+/** As respostas da primeira pergunta. "sem": ainda não há data para perguntar. */
+export const OBJETIVOS = [
+    { id: "data", nome: "Concurso com data", icone: "alvo" },
+    { id: "sem", nome: "Concurso sem edital", icone: "busca" },
+    { id: "faculdade", nome: "Faculdade", icone: "livro" },
+    { id: "idiomas", nome: "Idiomas", icone: "fala" },
+];
+/** Cada cartão novo por dia acaba pedindo umas 10 revisões por dia (manual do Anki). */
+export const novosPara = (minutosPorDia, segundos) => Math.max(1, Math.floor((minutosPorDia * 60) / (segundos * 11)));
+/** O limite do Anki vale para cada baralho: aqui, o tempo é dividido entre eles. */
+export const novosEmCada = (minutosPorDia, segundos, baralhos) => Math.max(1, Math.floor(novosPara(minutosPorDia, segundos) / Math.max(1, baralhos)));
+/** O limite de revisões precisa caber essas 10; senão o Anki segura os cartões novos. */
+export const revisoesPara = (novos, atual = 200) => Math.max(atual, novos * 10);
+
+/** Dias seguidos de estudo. `dias` = há quantos dias foi cada estudo (0 = hoje). Hoje ainda em aberto não quebra. */
+export function sequencia(dias) {
+    const feitos = new Set(dias);
+    let d = feitos.has(0) ? 0 : 1, total = 0;
+    while (feitos.has(d + total)) total++;
+    return { dias: total, estudouHoje: feitos.has(0) };
+}
+
+/** Os baralhos de cima, com o que falta hoje. O "Padrão" vazio não aparece se houver outro. */
+export function baralhos(raiz, cartoes) {
+    const montar = (no) => {
+        const filhos = no.children.map(montar), proprio = cartoes.get(String(no.deckId)) ?? { total: 0, vistos: 0 };
+        return {
+            did: String(no.deckId), nome: no.name, filtrado: no.filtered, novos: no.newCount, aprendendo: no.learnCount, revisar: no.reviewCount,
+            falta: no.newCount + no.learnCount + no.reviewCount, filhos,
+            total: filhos.reduce((t, f) => t + f.total, proprio.total), vistos: filhos.reduce((t, f) => t + f.vistos, proprio.vistos),
+        };
+    };
+    const todos = raiz.children.map(montar), uteis = todos.filter((b) => !(b.did === "1" && !b.total && !b.filhos.length));
+    return uteis;
+}
+/** Os baralhos de cima que ainda têm cartão novo. */
+export const comNovos = (lista) => lista.filter((b) => !b.filtrado && b.total > b.vistos);
+export const somarHoje = (lista) => lista.reduce((t, b) => ({ novos: t.novos + b.novos, aprendendo: t.aprendendo + b.aprendendo, revisar: t.revisar + b.revisar, falta: t.falta + b.falta }), { novos: 0, aprendendo: 0, revisar: 0, falta: 0 });
+
+/** O que vem amanhã num baralho: as revisões que vencem mais o que sobrou, e os novos, dentro dos limites. */
+export const amanha = ({ vencem, sobra, novos, limiteRevisoes, limiteNovos }) => Math.min(vencem + sobra, limiteRevisoes) + Math.min(novos, limiteNovos);
+
+/** Dias leves do Anki: 1 = normal, 0,5 = reduzido, 0 = mínimo. Segunda é o primeiro. */
+export const lerDiasLeves = (v) => DIAS_DA_SEMANA.map((_, i) => (v?.length === 7 ? v[i] < 1 : false));
+export const gravarDiasLeves = (marcados, antes) => (marcados.some(Boolean) ? marcados.map((m, i) => (m ? (antes?.length === 7 && antes[i] < 1 ? antes[i] : 0.5) : 1)) : []);
+
+/** Só o cartão com o estilo de fábrica do Anki ganha letra maior; o que a pessoa personalizou fica igual. */
+export const estiloDeFabrica = (css) => /\.card\s*\{[^}]*font-family:\s*arial;?[^}]*font-size:\s*20px/i.test(css ?? "");
+
+/** O prazo do botão, como se fala: "<10min(s)" vira "<10 min"; "6,2mês(es)", "6,2 meses". */
+export function prazo(texto) {
+    const t = (texto ?? "").replace(/[\u2066-\u2069]/g, "").trim(), [, menos, numero, unidade] = /^(<?)\s*([\d.,]+)\s*(.+)$/.exec(t) ?? [];
+    if (!numero) return t;
+    const um = Number(numero.replace(",", ".")) === 1, limpa = unidade.replace(/\((s|es)\)$/, "");
+    const nomes = { s: "s", seg: "s", min: "min", h: um ? "hora" : "horas", hora: um ? "hora" : "horas", d: um ? "dia" : "dias", dia: um ? "dia" : "dias", "mês": um ? "mês" : "meses", mo: um ? "mês" : "meses", ano: um ? "ano" : "anos", a: um ? "ano" : "anos" };
+    return `${menos}${numero} ${nomes[limpa] ?? limpa}`;
+}
+
+/** O texto de um lado do cartão, para a voz do aparelho ler. */
+export function textoFalado(html, lado) {
+    let t = html.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ");
+    const corte = lado === "resposta" ? t.search(/<hr[^>]*id=["']?answer/i) : -1;
+    if (corte >= 0) t = t.slice(corte);
+    return t.replace(/<(br|\/p|\/div|\/li|hr)[^>]*>/gi, ". ").replace(/<[^>]+>/g, "").replace(/\[anki:[^\]]*\]|\[sound:[^\]]*\]/g, " ").replace(/\[\.\.\.\]/g, " lacuna ")
+        .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").replace(/(\s*\.\s*){2,}/g, ". ").replace(/^[\s.]+/, "").trim();
+}
+
+/** "hoje, 14h05", "ontem, 23h10" ou "12 de março". */
+export function quando(ms, agora) {
+    const a = new Date(ms), b = new Date(agora), zero = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const passou = Math.round((zero(b) - zero(a)) / 86400000), hora = `${a.getHours()}h${String(a.getMinutes()).padStart(2, "0")}`;
+    if (passou <= 0) return `hoje, ${hora}`;
+    if (passou === 1) return `ontem, ${hora}`;
+    return a.toLocaleDateString("pt-BR", { day: "numeric", month: "long", ...(a.getFullYear() !== b.getFullYear() && { year: "numeric" }) });
+}

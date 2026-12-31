@@ -44,8 +44,7 @@ export function criarMotor(api) {
             backend.getConfigJson({ val: "fsrs" }, quieto).then((r) => JSON.parse(new TextDecoder().decode(r.json)) === true, () => false),
         ]);
         const hoje = tempo.daysElapsed, viraEm = Number(tempo.nextDayAt);
-        const d0 = new Date((viraEm - 86400) * 1000), dois = (n) => String(n).padStart(2, "0");
-        const hojeISO = `${d0.getFullYear()}-${dois(d0.getMonth() + 1)}-${dois(d0.getDate())}`;
+        const hojeISO = contas.dataDeHoje(viraEm);
         const nome = new Map(nomes.entries.map((e) => [String(e.id), e.name]));
         const filhos = new Map(), pai = new Map(), raizes = [];
         (function andar(no, acima) {

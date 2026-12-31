@@ -27,6 +27,13 @@ export const minhasExtensoes: MinhaExtensao[] = [
         load: () => import("./plano-de-estudo.js"),
     },
     {
+        id: "modo-simples",
+        name: "Modo simples",
+        description: "Tela Hoje com um botão só, estudo em tela cheia com 2 ou 4 botões e Ajustes com cinco opções. Desligar devolve as telas originais.",
+        jaLigada: true,
+        load: () => import("./modo-simples.js"),
+    },
+    {
         id: "toque-duplo",
         name: "Toque duplo",
         description: "Ignora o segundo toque apressado no estudo, para não responder um cartão sem ver a resposta.",

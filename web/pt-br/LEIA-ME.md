@@ -40,6 +40,29 @@ limites) e `plano-de-estudo.js` (as telas). Testes das contas: `bun test tests/p
 - **Nenhum cartão é remarcado nem apagado.** A reta final e as provas por etiqueta usam baralhos filtrados, que são
   desfeitos sozinhos e devolvem os cartões.
 
+## Extensão "Modo simples"
+
+Fica em `../src/minhas-extensoes/`: `modo-simples.js` (tela Hoje e liga/desliga), `modo-simples-estudo.js` (estudo, arrastar,
+5 minutos e tela do fim), `modo-simples-ajustes.js`, `modo-simples-contas.js` (as contas, sem tela) e
+`modo-simples-estilo.js`. Testes das contas: `bun test tests/modo-simples-contas.test.ts`, dentro de `web`.
+
+- **Telas originais:** só ficam escondidas por CSS, com classes no `<html>` (`ms-on`, `ms-lista`, `ms-estudo`,
+  `ms-trocando`). "Gerenciar" mostra a lista original; desligar a extensão tira as classes e o que foi acrescentado.
+- **Estudar agora:** passa por um baralho de cada vez, sem mover cartões. "Errei" grava De novo e "Acertei" grava Bom.
+- **Só tenho 5 minutos:** usa um baralho filtrado temporário, apagado no fim, ao sair ou na próxima abertura do app. O que
+  foi respondido nele é somado ao dia do baralho de origem (`updateStats`), senão o limite do dia não diminuiria.
+- **Arrastar:** um script dentro do cartão avisa o app por `pycmd("sophos:arrastar:N")`. Só vale com a resposta à vista.
+- **Ajustes:** gravam no preset do baralho atual, com os valores de antes guardados para "Voltar aos valores de antes". O
+  FSRS nunca é ligado sozinho.
+- **Letra maior e centralizada:** só nos cartões com o estilo de fábrica do Anki. Cartão personalizado não muda.
+- **Primeiro uso** (`modo-simples-inicio.js`): uma pergunta por tela, só com a coleção vazia; depois, pelos Ajustes. Grava no
+  último botão: novos por dia, revisões e, só na coleção vazia, retenção de 90% e FSRS ligado. Usa o preset "Padrão" (nº 1)
+  em vez de criar outro, porque é ele que todo baralho novo recebe. Fica no lugar das boas-vindas originais, e o aviso de
+  armazenamento aparece depois das perguntas.
+- **Tempo por dia:** 9 s por cartão (ou a média da pessoa) e 11 respostas por cartão novo. O limite do Anki é por baralho:
+  se a soma passar do tempo escolhido, a tela Hoje oferece dividir.
+- **Data da prova:** fica guardada (`dataDaProva`) até a pessoa escolher os baralhos no Plano de estudo.
+
 ## Extensão "Toque duplo"
 
 `../src/minhas-extensoes/toque-duplo.js`: no estudo, ignora o segundo toque dado no mesmo ponto menos de 0,4 segundo depois de a tela mudar.

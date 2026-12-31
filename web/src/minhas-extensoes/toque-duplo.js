@@ -31,7 +31,7 @@ export default {
     name: "Toque duplo",
     setup(api) {
         const guarda = vigiarToqueDuplo((e) => {
-            if (!e.target.closest?.(".reviewer-bar .middle button")) return false;
+            if (!e.target.closest?.(".reviewer-bar .middle button, .ms-acoes button")) return false;
             // a tela só muda depois de o motor responder: já conta a partir do toque
             queueMicrotask(guarda.telaMudou);
             return true;

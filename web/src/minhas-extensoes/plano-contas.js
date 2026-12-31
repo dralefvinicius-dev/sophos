@@ -12,6 +12,11 @@ const VOLTAS = [1, 4, 11, 28];
 const paraCima = (n) => Math.max(0, Math.ceil(n - 1e-9));
 const soma = (lista) => lista.reduce((t, n) => t + n, 0);
 
+/** A data de hoje para o Anki, que só vira o dia de madrugada. `viraEm`: segundos. */
+export function dataDeHoje(viraEm) {
+    const d = new Date((viraEm - 86400) * 1000), dois = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`;
+}
 export function diasEntre(de, ate) {
     return Math.round((Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / 86400000);
 }

@@ -1,0 +1,331 @@
+/*
+ * Modo simples: o estudo. Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
+ *
+ * Quem escolhe os cartões, grava a resposta e calcula a próxima data é o Anki. Aqui só há
+ * a barra de cima, os botões, o gesto de arrastar, a passagem de um baralho para o outro
+ * e a tela do fim.
+ */
+import { botao, cartoes, dias, h, n, semAtalhos } from "./comum.js";
+import { cabemEm5Min, estiloDeFabrica, minutos, prazo as falarPrazo, textoFalado } from "./modo-simples-contas.js";
+import { icone } from "./modo-simples-estilo.js";
+
+const quieto = { alertOnError: false };
+const CINCO = 5 * 60000;
+const ORDEM = { esquecendo: 8, atrasoRelativo: 10 };
+
+/**
+ * Vai dentro do cartão, junto da resposta. Só responde com um arrasto claro para o lado:
+ * rolar um cartão longo, tocar com dois dedos ou selecionar texto não conta, e o
+ * gesto que começa na borda fica para o próprio iPhone.
+ */
+const GESTO = `<script>(()=>{const w=window;w.sophosArrasta=true;if(w.sophosGesto)return;w.sophosGesto=true;let t=null;
+const alvo=()=>document.getElementById("qa"),solta=()=>{const a=alvo();if(a){a.style.transition="transform .2s";a.style.transform=""}if(t&&t.mira)pycmd("sophos:mira:0");t=null};
+const rola=e=>{for(let x=e;x&&x!==document.body;x=x.parentElement)if(/^(INPUT|TEXTAREA|SELECT|AUDIO|VIDEO)$/.test(x.tagName)||x.scrollWidth>x.clientWidth+4&&/auto|scroll/.test(getComputedStyle(x).overflowX))return true;return document.documentElement.scrollWidth>innerWidth+4};
+addEventListener("touchstart",e=>{if(t)solta();if(!w.sophosArrasta||e.touches.length!==1)return;const p=e.touches[0];if(p.clientX<26||p.clientX>innerWidth-26||rola(e.target)||String(getSelection()))return;t={x:p.clientX,y:p.clientY,ida:0,mira:0}},{passive:true});
+addEventListener("touchmove",e=>{if(!t)return;if(e.touches.length!==1)return solta();const p=e.touches[0],x=p.clientX-t.x,y=p.clientY-t.y;if(!t.ida){if(Math.abs(y)>10&&Math.abs(y)>=Math.abs(x)*.7){t=null;return}if(Math.abs(x)<14||Math.abs(x)<Math.abs(y)*1.6)return;t.ida=1}
+e.preventDefault();const a=alvo();if(a){a.style.transition="none";a.style.transform="translateX("+x+"px) rotate("+x/45+"deg)"}t.fim=x;const m=x>105?3:x<-105?1:0;if(m!==t.mira){t.mira=m;pycmd("sophos:mira:"+m)}},{passive:false});
+addEventListener("touchend",()=>{if(!t)return;const m=t.ida?t.mira:0;if(m){w.sophosArrasta=false;t=null;const a=alvo();if(a){a.style.transition="transform .18s";a.style.transform="translateX("+(m===3?1:-1)*innerWidth+"px)"}pycmd("sophos:arrastar:"+m);setTimeout(()=>{if(!w.sophosArrasta&&a&&a.style.transform){solta();w.sophosArrasta=true}},1500)}else solta()},{passive:true});
+addEventListener("touchcancel",solta,{passive:true})})()</script>`;
+const SEM_GESTO = `<script>window.sophosArrasta=false;(()=>{const a=document.getElementById("qa");if(a){a.style.transition="none";a.style.transform=""}})()</script>`;
+const LETRA = `<style>.card{font-family:-apple-system,system-ui,sans-serif;font-size:calc(24px*LETRA);line-height:1.36}html{touch-action:pan-y}body.card{box-sizing:border-box;min-height:100vh;margin:0;padding:20px;display:flex;flex-direction:column}#qa{width:100%;margin:auto 0}</style>`;
+
+export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha }) {
+    const { backend, db } = api, raiz = document.documentElement;
+    let sessao = null, fim = null, montando = false, saindo = null;
+
+    // --- a sessão: um baralho depois do outro, sem juntar nem mover cartões
+    const novaSessao = (dados) => ({ ini: Date.now(), feitos: 0, desfaz: 0, noBaralho: 0, vazios: new Set(), restoFora: 0, pilha: [], ...dados });
+    const esconder = (sim) => raiz.classList.toggle("ms-trocando", sim);
+    const estudando = () => !!document.querySelector(".reviewer");
+
+    async function pendencias() {
+        const t = await backend.deckTree({ now: BigInt(Math.floor(Date.now() / 1000)) }, quieto), por = new Map();
+        (function andar(no) { for (const f of no.children) { por.set(String(f.deckId), f.newCount + f.learnCount + f.reviewCount); andar(f); } })(t);
+        return { por, total: t.children.reduce((s, f) => s + f.newCount + f.learnCount + f.reviewCount, 0) };
+    }
+    /** Abre o próximo baralho da fila que ainda tem cartão. Devolve false quando acabou. */
+    async function proximo() {
+        const { por } = await pendencias(), did = sessao.fila.find((d) => (por.get(d) ?? 0) > 0 && !sessao.vazios.has(d));
+        if (!did) return false;
+        sessao.atual = did;
+        sessao.noBaralho = 0;
+        sessao.restoFora = sessao.fila.filter((d) => d !== did && !sessao.vazios.has(d)).reduce((t, d) => t + (por.get(d) ?? 0), 0);
+        await backend.setCurrentDeck({ did: BigInt(did) }, quieto);
+        api.main.moveToState("review");
+        return true;
+    }
+    async function comecar(dados) {
+        if (montando) return;
+        montando = true;
+        try {
+            telaMudou();
+            sessao = novaSessao(dados);
+            esconder(true);
+            if (!(await proximo())) {
+                sessao = null;
+                esconder(false);
+                api.main.reset();
+            }
+        } catch (erro) {
+            sessao = null;
+            esconder(false);
+            await api.dialogs.showError(erro);
+        } finally {
+            montando = false;
+        }
+    }
+
+    /**
+     * Os cartões que a pessoa está mais perto de esquecer, de todos os baralhos, num baralho
+     * filtrado (o recurso do próprio Anki). No fim ele é apagado e os cartões voltam para casa.
+     */
+    async function cincoMinutos(foto) {
+        if (montando) return;
+        montando = true;
+        let filtro = null;
+        try {
+            if (foto.soma.revisar) {
+                const fsrs = await backend.getConfigJson({ val: "fsrs" }, quieto).then((r) => JSON.parse(new TextDecoder().decode(r.json)) === true, () => false);
+                const f = await backend.getOrCreateFilteredDeck({ did: 0n }, quieto), molde = f.config.searchTerms[0];
+                f.name = "Só 5 minutos";
+                f.allowEmpty = true;
+                f.config.reschedule = true;
+                f.config.searchTerms = [Object.assign(molde.clone(), { search: "is:due -is:suspended -is:buried -is:learn", limit: cabemEm5Min(foto.segundos), order: fsrs ? ORDEM.esquecendo : ORDEM.atrasoRelativo })];
+                filtro = String((await backend.addOrUpdateFilteredDeck(f, quieto)).id);
+                guardar({ cinco: filtro });
+            }
+        } catch (erro) {
+            console.error("Modo simples:", erro);
+        } finally {
+            montando = false;
+        }
+        // com poucas revisões, completa com a fila normal até dar o tempo
+        await comecar({ tipo: "cinco", nome: "5 minutos", filtro, fila: [...(filtro ? [filtro] : []), ...foto.baralhos.filter((b) => b.falta && !b.filtrado).map((b) => b.did)] });
+    }
+    /**
+     * O Anki desconta do limite do dia só o que foi respondido no próprio baralho. O que saiu
+     * dele para os 5 minutos é somado aqui, no mesmo registro, para "faltam hoje" diminuir.
+     */
+    async function contarNoDia(s) {
+        const vistos = new Set(), por = new Map();
+        for (const x of s.pilha) {
+            if (!x || vistos.has(x.cid)) continue;
+            vistos.add(x.cid);
+            por.set(x.casa, (por.get(x.casa) ?? 0) + 1);
+        }
+        for (const [casa, q] of por) await backend.updateStats({ deckId: BigInt(casa), newDelta: 0, reviewDelta: q, millisecondDelta: 0 }, quieto);
+    }
+    async function apagarFiltro(did) {
+        const deck = await backend.getDeck({ did: BigInt(did) }, quieto).catch(() => null);
+        guardar({ cinco: null });
+        if (deck?.kind.case !== "filtered") return false;
+        await backend.removeDecks({ dids: [BigInt(did)] }, quieto);
+        return true;
+    }
+    /** Na tela Hoje, sem estudo aberto: apaga o baralho dos 5 minutos que tiver sobrado. */
+    async function arrumar() {
+        const { cinco } = ler();
+        if (!cinco || sessao || montando) return false;
+        await saindo;
+        const apagou = await apagarFiltro(cinco);
+        if (apagou) api.main.reset();
+        return apagou;
+    }
+
+    // --- barra de cima e botões
+    const barra = h("i"), nome = h("span"), numero = h("b"), conta = h("small", { class: "ms-conta" }, nome, numero), desfazer = h("button", { type: "button", class: "ms-rd", "aria-label": "Desfazer", onclick: () => void api.main.undoAction() }, icone("undo"));
+    const cima = h("div", { class: "pe ms-cima" }, h("button", { type: "button", class: "ms-rd", "aria-label": "Fechar o estudo", onclick: sair }, icone("x")),
+        h("div", { class: "ms-meio" }, h("div", { class: "ms-pr" }, barra), conta), desfazer, h("button", { type: "button", class: "ms-rd", "aria-label": "Mais opções", onclick: menu }, icone("mais")));
+    const acoes = h("div", { class: "pe ms-acoes" });
+
+    function encaixar() {
+        const tela = document.querySelector(".reviewer"), rodape = tela?.querySelector(".reviewer-bar");
+        if (!rodape) return false;
+        if (cima.parentElement !== tela) tela.prepend(cima);
+        if (acoes.parentElement !== rodape) rodape.append(acoes);
+        rodape.classList.add("ms-tem");
+        raiz.classList.add("ms-estudo");
+        return true;
+    }
+    function andamento() {
+        const resto = [...document.querySelectorAll(".reviewer-bar .show-answer .stattxt span")].reduce((t, x) => t + (Number(x.textContent) || 0), 0);
+        if (document.querySelector(".reviewer-bar .show-answer")) sessao.resto = resto;
+        const total = sessao.feitos + (sessao.resto ?? 0) + sessao.restoFora, tempo = sessao.tipo === "cinco" ? Math.min(1, (Date.now() - sessao.ini) / CINCO) : 0;
+        barra.style.width = `${sessao.tipo === "cinco" ? Math.max(3, tempo * 100) : total ? Math.max(2, (sessao.feitos / total) * 100) : 0}%`;
+        nome.textContent = sessao.baralho ? `${sessao.baralho}, ` : "";
+        numero.textContent = sessao.tipo === "cinco" ? `cartão ${n(sessao.feitos + 1)}` : `${n(sessao.feitos + 1)} de ${n(total)}`;
+        desfazer.disabled = !sessao.desfaz;
+    }
+    const grande = (texto, ease, classe) => {
+        const original = document.querySelector(`.reviewer-bar .ease${ease}`), prazo = falarPrazo(original?.querySelector(".stattxt")?.textContent);
+        return h("button", { type: "button", class: `pe-bt ${classe}`, "data-ms-ease": ease, onclick: () => void api.reviewer.answerCard(ease) }, texto, prazo && h("small", null, prazo));
+    };
+    const existe = (ease) => !!document.querySelector(`.reviewer-bar .ease${ease}`);
+
+    async function aoMostrarPergunta() {
+        if (!estudando()) return;
+        if (!sessao) sessao = novaSessao({ tipo: "baralho", nome: "", fila: [String((await backend.getCurrentDeck({}, quieto)).id)] });
+        if (sessao.acabou) return void terminar();
+        const card = api.reviewer.card, casa = card && (card.originalDeckId || card.deckId);
+        esconder(false);
+        if (!encaixar()) return;
+        sessao.doFiltro = sessao.filtro && card.originalDeckId ? { cid: String(card.id), casa: String(card.originalDeckId) } : null;
+        if (casa) sessao.baralho = (await backend.getDeck({ did: casa }, quieto)).name.split("::").at(-1);
+        if (api.reviewer.card !== card || !sessao) return;
+        await Promise.resolve();
+        acoes.dataset.botoes = "1";
+        acoes.replaceChildren(h("button", { type: "button", class: "pe-bt", onclick: () => void api.reviewer.getTypedAnswer() }, "Mostrar resposta"));
+        andamento();
+    }
+    function aoMostrarResposta() {
+        if (!sessao || !encaixar()) return;
+        // o Svelte põe os botões originais na tela logo depois deste aviso
+        requestAnimationFrame(() => {
+            if (!existe(1)) return;
+            const quatro = ler().botoes === 4;
+            acoes.dataset.botoes = quatro ? "4" : "2";
+            acoes.replaceChildren(...(quatro
+                ? [["De novo", 1, "no"], ["Difícil", 2, "dif"], ["Bom", 3, "ok"], ["Fácil", 4, "fac"]].filter(([, e]) => existe(e)).map((b) => grande(...b))
+                : [grande("Errei", 1, "no"), grande("Acertei", 3, "ok")]));
+        });
+    }
+
+    // --- mais opções
+    function ouvir() {
+        const r = api.reviewer.rendered, voz = window.speechSynthesis;
+        if (!r || !voz) return;
+        const lados = api.reviewer.state === "answer" ? [textoFalado(r.question, "pergunta").replaceAll(" lacuna ", " "), textoFalado(r.answer, "resposta")] : [textoFalado(r.question, "pergunta")];
+        voz.cancel();
+        for (const texto of lados.filter(Boolean)) voz.speak(Object.assign(new SpeechSynthesisUtterance(texto), { lang: "pt-BR" }));
+    }
+    function menu() {
+        const linha = (desenho, texto, fn) => h("button", { type: "button", class: "pe-rw", onclick: () => { folha.fechar(); fn(); } }, h("span", { class: "ms-ic" }, icone(desenho)), h("span", { class: "pe-g" }, texto));
+        folha.abrir("Este cartão", h("div", { class: "pe-ls" },
+            window.speechSynthesis && linha("som", api.reviewer.state === "answer" ? "Ouvir pergunta e resposta" : "Ouvir a pergunta", ouvir),
+            linha("lap", "Editar", () => api.actions.onEditCurrent()),
+            linha("rel", "Pular até amanhã", () => void api.reviewer.buryCurrentCard()),
+            linha("alvo", "Marcar para ver depois", () => void api.reviewer.toggleMark()),
+            linha("cog", "Todas as opções do Anki", () => document.querySelector(".reviewer-bar .side.end > button:last-child")?.click())));
+    }
+
+    // --- o fim
+    /** Encerra a sessão sem a tela do fim. O que foi respondido já está gravado. */
+    function largar() {
+        if (sessao?.filtro && !sessao.terminando) saindo = contarNoDia(sessao).catch((erro) => console.error("Modo simples:", erro));
+        sessao = null;
+        esconder(false);
+    }
+    function sair() {
+        const terminando = sessao?.terminando;
+        window.speechSynthesis?.cancel();
+        largar();
+        esconder(!!terminando);
+        telaMudou();
+        api.main.moveToState("deckBrowser");
+    }
+    async function terminar() {
+        const s = sessao;
+        if (!s || s.terminando) return;
+        s.terminando = true;
+        esconder(true);
+        sair();
+        try {
+            if (s.filtro) {
+                await contarNoDia(s);
+                await apagarFiltro(s.filtro);
+            }
+            if (!s.feitos) return void api.main.reset();
+            const [foto, r] = await Promise.all([fotografar(), db.first("select count(distinct cid), sum(time), sum(ease>1), count(*) from revlog where id>=? and ease>0", s.ini)]);
+            const falta = foto.soma.falta, amanha = falta ? 0 : await cargaDeAmanha(foto), [vistos, ms, certos, respostas] = r.map((x) => Number(x ?? 0));
+            const linha = (a, b) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a), h("span", { class: "pe-v" }, b));
+            fim = h("dialog", { class: "pe ms-fim", "aria-label": falta ? "Boa!" : "Pronto por hoje", onkeydown: semAtalhos, onclose: () => { fim?.remove(); fim = null; } },
+                h("div", { class: "ms-fim-meio" }, h("div", { class: "ms-ok grande" }, icone("ok")), h("h1", { tabindex: "-1" }, falta ? "Boa!" : "Pronto por hoje"),
+                    h("p", null, !falta ? "Você fechou os cartões do dia." : s.tipo === "baralho" && s.nome ? `Você fechou ${s.nome} por hoje.` : `Você estudou ${cartoes(vistos)}.`),
+                    h("div", { class: "pe-ls" }, linha("Cartões", n(vistos)), linha("Acertos", `${Math.round((certos / Math.max(1, respostas)) * 100)}%`), linha("Tempo", `${Math.max(1, Math.round(ms / 60000))} min`), linha("Sequência", dias(foto.sequencia.dias)),
+                        falta ? linha("Ainda faltam hoje", `${cartoes(falta)}, ${minutos(falta, foto.segundos)} min`) : linha("Amanhã", amanha ? `cerca de ${cartoes(amanha)}, ${minutos(amanha, foto.segundos)} min` : "nada marcado"))),
+                h("div", { class: "ms-fim-pe" }, botao("Concluir", () => { telaMudou(); fim?.close(); })));
+            document.body.append(fim);
+            fim.showModal();
+            fim.querySelector("h1").focus({ preventScroll: true });
+            telaMudou();
+            api.main.reset();
+        } catch (erro) {
+            console.error("Modo simples:", erro);
+            api.main.reset();
+        } finally {
+            esconder(false);
+        }
+    }
+
+    api.hooks.reviewerDidShowQuestion.append((...a) => void aoMostrarPergunta(...a));
+    api.hooks.reviewerDidShowAnswer.append(aoMostrarResposta);
+    api.hooks.reviewerDidAnswerCard.append(() => {
+        if (!sessao) return;
+        sessao.feitos++;
+        sessao.pilha.push(sessao.doFiltro);
+        sessao.desfaz++;
+        sessao.noBaralho++;
+        if (sessao.tipo === "cinco" && Date.now() - sessao.ini >= CINCO) {
+            sessao.acabou = true;
+            esconder(true);
+        }
+    });
+    api.hooks.stateDidUndo.append(() => {
+        if (!sessao || !estudando()) return;
+        sessao.feitos = Math.max(0, sessao.feitos - 1);
+        sessao.desfaz = Math.max(0, sessao.desfaz - 1);
+        sessao.pilha.pop();
+    });
+    api.hooks.stateWillChange.append((novo, velho) => {
+        if (velho === "review" && novo === "overview" && sessao && !sessao.terminando) esconder(true);
+    });
+    api.hooks.stateDidChange.append((novo, velho) => {
+        if (novo !== "review") {
+            raiz.classList.remove("ms-estudo");
+            folha.fechar();
+        }
+        if (velho !== "review" || !sessao || sessao.terminando) return;
+        if (novo !== "overview") return largar();
+        void aoFecharBaralho();
+    });
+    /** O Anki volta para a tela do baralho quando a fila dele acaba (ou quando a pessoa sai pelo teclado). */
+    async function aoFecharBaralho() {
+        try {
+            const resta = (await backend.getQueuedCards({ fetchLimit: 1, intradayLearningOnly: false }, quieto)).cards.length;
+            if (resta) return largar();
+            if (!sessao.noBaralho) sessao.vazios.add(sessao.atual ?? sessao.fila[0]);
+            if (!(await proximo())) await terminar();
+        } catch (erro) {
+            console.error("Modo simples:", erro);
+            largar();
+        }
+    }
+
+    // --- dentro do cartão
+    api.hooks.cardWillShow.append((html, cartao, lado) => {
+        if (lado !== "reviewQuestion" && lado !== "reviewAnswer") return html;
+        const css = api.reviewer.rendered?.notetype?.config?.css;
+        return `${html}${estiloDeFabrica(css) ? LETRA.replace("*LETRA", `*${raiz.style.getPropertyValue("--ms-letra") || 1}`) : ""}${lado === "reviewAnswer" ? GESTO : SEM_GESTO}`;
+    });
+    api.hooks.webviewDidReceiveBridgeCommand.append((r, cmd) => {
+        const [, acao, valor] = /^sophos:(mira|arrastar):([013])$/.exec(cmd) ?? [];
+        if (!acao) return r;
+        for (const b of acoes.querySelectorAll("[data-ms-ease]")) b.classList.toggle("ms-apaga", valor !== "0" && b.dataset.msEase !== valor);
+        if (acao === "arrastar" && valor !== "0") void api.reviewer.answerCard(Number(valor));
+        return [true, undefined];
+    });
+
+    return {
+        comecar, cincoMinutos, arrumar,
+        parar() {
+            window.speechSynthesis?.cancel();
+            sessao = null;
+            esconder(false);
+            fim?.close();
+            cima.remove();
+            acoes.remove();
+            document.querySelector(".reviewer-bar")?.classList.remove("ms-tem");
+            raiz.classList.remove("ms-estudo");
+        },
+    };
+}
