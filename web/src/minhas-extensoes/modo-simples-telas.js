@@ -18,7 +18,7 @@ import { desenho, icone } from "./modo-simples-estilo.js";
 const quieto = { alertOnError: false };
 /** As abas do app, na ordem dele, com o nome e o desenho daqui. A de sincronizar fica escondida. */
 const ABAS = [["hoje", "Hoje", "hoje"], ["criar", "Criar", "criar"], ["cartoes", "Cartões"], ["progresso", "Progresso"], ["sinc"], ["mais", "Mais"]];
-const TITULO = { mais: "Mais", baralhos: "Baralhos", treino: "Treino", progresso: "Progresso", criar: "Criar" };
+const TITULO = { mais: "Mais", baralhos: "Decks", treino: "Treino", progresso: "Progresso", criar: "Criar" };
 
 export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, estudar, refazerPerguntas, telaOriginal }) {
     const { backend } = api, raiz = document.documentElement;
@@ -46,9 +46,10 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         return [
             cabeca("Mais"),
             h("div", { class: "pe-ls" },
-                linha("livro", "Baralhos", "Abrir, renomear, criar e apagar", () => void abrir("baralhos")),
+                linha("livro", "Decks", "Abrir, renomear, criar e apagar", () => void abrir("baralhos")),
                 ponte.treino && linha("busca", "Cartões", "Ver, buscar, editar e apagar", () => api.actions.onBrowse()),
                 linha("trazer", "Importar arquivo", "Cartões do Anki ou de outro app", () => void api.actions.onImport()),
+                ponte.grupo && linha("grupo", "Decks em grupo", "Assinar ou publicar por um link", () => ponte.grupo.abrir(), ponte.grupo.temNova() && h("span", { class: "pe-pd am" }, "Nova")),
                 ponte.vespera && linha("alvo", "Véspera da prova", "Monta uma revisão do que você mais erra", () => ponte.vespera())),
             h("div", { class: "pe-hd" }, "Seu estudo"),
             h("div", { class: "pe-ls" },
@@ -71,12 +72,12 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         folha.abrir(b.nome, h("p", { class: "pe-s", style: "margin:-6px 4px 14px" }, b.total ? `${cartoes(b.total)}, ${n(b.vistos)} já ${b.vistos === 1 ? "visto" : "vistos"}` : "Sem cartões"),
             h("div", { class: "pe-ls" },
                 b.falta > 0 && acao("ok", `Estudar agora (${cartoes(b.falta)})`, () => { fechar(); estudar(b); }),
-                !b.filtrado && acao("mais", "Criar cartão neste baralho", () => { fechar(); api.actions.openAddCards({ deckId: did }); }),
+                !b.filtrado && acao("mais", "Criar cartão neste deck", () => { fechar(); api.actions.openAddCards({ deckId: did }); }),
                 acao("lap", "Renomear", () => renameDeckDialog(did).then(desenhar)),
                 acao("cog", "Opções do Anki", () => api.actions.openDeckOptions(did)),
                 acao("trazer", "Exportar", () => api.actions.onExport({ deckId: did }))),
-            h("div", { class: "pe-ls", style: "margin-top:12px" }, acao("x", "Apagar baralho", async () => {
-                const aviso = b.filtrado ? "Os cartões voltam para os baralhos deles." : b.total ? `${b.total === 1 ? "O cartão dele também será apagado" : `Os ${cartoes(b.total)} dele também serão apagados`}. Dá para desfazer logo depois.` : "Ele está vazio.";
+            h("div", { class: "pe-ls", style: "margin-top:12px" }, acao("x", "Apagar deck", async () => {
+                const aviso = b.filtrado ? "Os cartões voltam para os decks deles." : b.total ? `${b.total === 1 ? "O cartão dele também será apagado" : `Os ${cartoes(b.total)} dele também serão apagados`}. Dá para desfazer logo depois.` : "Ele está vazio.";
                 if (!(await api.dialogs.askUser(`Apagar "${b.nome}"?\n\n${aviso}`, { yes: "Apagar", no: "Cancelar", danger: true, defaultNo: true }))) return;
                 await removeDecksWithTooltip([did], nome);
                 apagou = true;
@@ -85,13 +86,13 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
     }
     async function telaBaralhos() {
         const foto = await fotografar();
-        const item = (b, nivel, nome) => [h("div", { class: "ms-br", style: `--nivel:${nivel}` }, linha(null, b.nome, b.filtrado ? "Baralho temporário" : b.total ? `${cartoes(b.total)}, ${n(b.vistos)} já ${b.vistos === 1 ? "visto" : "vistos"}` : "Sem cartões", () => opcoes(b, nome), h("span", { class: "pe-v" }, b.falta ? `${n(b.falta)} hoje` : ""))),
+        const item = (b, nivel, nome) => [h("div", { class: "ms-br", style: `--nivel:${nivel}` }, linha(null, b.nome, b.filtrado ? "Deck temporário" : b.total ? `${cartoes(b.total)}, ${n(b.vistos)} já ${b.vistos === 1 ? "visto" : "vistos"}` : "Sem cartões", () => opcoes(b, nome), h("span", { class: "pe-v" }, b.falta ? `${n(b.falta)} hoje` : ""))),
             ...b.filhos.flatMap((f) => item(f, nivel + 1, `${nome}::${f.nome}`))];
         return [
-            cabeca("Baralhos", () => (daHoje ? fechar() : void abrir("mais"))),
-            h("div", { class: "pe-ls" }, foto.baralhos.length ? foto.baralhos.flatMap((b) => item(b, 0, b.nome)) : h("p", { class: "pe-s", style: "padding:18px 16px" }, "Nenhum baralho ainda.")),
-            apagou && h("p", { class: "pe-aviso ms-desfaz" }, h("span", null, "Baralho apagado."), h("button", { type: "button", onclick: () => { apagou = false; void api.main.undoAction().then(desenhar); } }, "Desfazer")),
-            h("div", { class: "pe-pilha" }, botao("Novo baralho", () => void addDeckDialog().then(() => { apagou = false; return desenhar(); }), "q")),
+            cabeca("Decks", () => (daHoje ? fechar() : void abrir("mais"))),
+            h("div", { class: "pe-ls" }, foto.baralhos.length ? foto.baralhos.flatMap((b) => item(b, 0, b.nome)) : h("p", { class: "pe-s", style: "padding:18px 16px" }, "Nenhum deck ainda.")),
+            apagou && h("p", { class: "pe-aviso ms-desfaz" }, h("span", null, "Deck apagado."), h("button", { type: "button", onclick: () => { apagou = false; void api.main.undoAction().then(desenhar); } }, "Desfazer")),
+            h("div", { class: "pe-pilha" }, botao("Novo deck", () => void addDeckDialog().then(() => { apagou = false; return desenhar(); }), "q")),
             h("button", { type: "button", class: "ms-link", onclick: () => { fechar(); telaOriginal(); } }, "Ver a lista original do Anki"),
         ];
     }

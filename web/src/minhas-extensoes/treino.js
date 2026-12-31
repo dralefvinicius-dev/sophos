@@ -36,7 +36,7 @@ export default {
                 await api.backend.setCurrentDeck({ did: id }, quieto);
                 api.main.moveToState("overview");
             } catch (erro) {
-                await api.dialogs.showWarning(`Não deu para montar o baralho: ${api.dialogs.errorMessage(erro)}`);
+                await api.dialogs.showWarning(`Não deu para montar o deck: ${api.dialogs.errorMessage(erro)}`);
             }
         }
         const mudou = () => ponte.aoTreinar?.();

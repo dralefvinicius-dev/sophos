@@ -20,6 +20,7 @@ import { criarInicio } from "./modo-simples-inicio.js";
 import { criarJanelas } from "./modo-simples-janelas.js";
 import { criarTelas } from "./modo-simples-telas.js";
 import { dataDeHoje, diasEntre } from "./plano-contas.js";
+import { minutosDoDia, novosNoTempo, ritmoDe } from "./tempo-contas.js";
 import { vigiarToqueDuplo } from "./toque-duplo.js";
 
 const quieto = { alertOnError: false };
@@ -53,7 +54,7 @@ export default {
         };
         const guardar = (mudancas) => api.setConfig({ ...ler(), ...mudancas });
         const folha = criarFolha(telaMudou);
-        const topo = h("section", { class: "pe ms-topo", "aria-label": "Hoje" }), lista = h("section", { class: "pe ms-baralhos", "aria-label": "Baralhos" });
+        const topo = h("section", { class: "pe ms-topo", "aria-label": "Hoje" }), lista = h("section", { class: "pe ms-baralhos", "aria-label": "Decks" });
         const abertos = new Set();
         let dados = null, rodada = 0, perguntou = null;
 
@@ -73,21 +74,22 @@ export default {
             const [arvore, porBaralho, estudo, dia, col, passado] = await Promise.all([
                 backend.deckTree({ now: BigInt(Math.floor(Date.now() / 1000)) }, quieto),
                 db.all("select case when odid then odid else did end d, count(*), sum(type<>0) from cards group by d"),
-                db.first("select sum(t), count(*) from (select sum(time) t from revlog where id>?2 and ease>0 group by cid, cast((?1 - id/1000)/86400 as int))", viraEm, (viraEm - 30 * 86400) * 1000),
+                db.first("select sum(case when type=0 then time end), count(distinct case when type=0 then cid end), sum(case when type in (1,2) then time end), sum(type=1) from revlog where id>? and ease>0", (viraEm - 90 * 86400) * 1000),
                 db.all("select distinct cast((?1 - id/1000)/86400 as int) from revlog where ease>0", viraEm),
                 db.first("select ls from col"),
                 db.first("select count(*), min(id), sum(type=1 and ease>0) from revlog"),
             ]);
             const ritmo = await ritmoDoDia(contas.somarHoje(contas.baralhos(arvore, new Map())).falta);
             const cont = new Map(porBaralho.map(([d, total, vistos]) => [String(d), { total, vistos }])), todos = contas.baralhos(arvore, cont);
+            const [msNovos, novos, msRevisoes, revisoes] = (estudo ?? []).map((x) => Number(x ?? 0));
             return {
-                ritmo, hoje: tempo.daysElapsed, hojeISO: dataDeHoje(viraEm), viraEm, baralhos: todos, soma: contas.somarHoje(todos), segundos: contas.ritmo(estudo?.[0] ?? 0, estudo?.[1] ?? 0),
+                ritmo, hoje: tempo.daysElapsed, hojeISO: dataDeHoje(viraEm), viraEm, baralhos: todos, soma: contas.somarHoje(todos), segundos: ritmoDe({ msNovos, novos, msRevisoes, revisoes }),
                 sequencia: contas.sequencia(dia.map(([d]) => d)), total: porBaralho.reduce((t, [, k]) => t + k, 0), nuvem: Number(col?.[0] ?? 0),
                 veterano: contas.veterano(Number(passado?.[0] ?? 0), Number(passado?.[1] ?? 0), Date.now()), revisoes: Number(passado?.[2] ?? 0),
             };
         }
 
-        /** Quantos cartões vêm amanhã, dentro dos limites de cada baralho. */
+        /** O que vem amanhã, dentro dos limites de cada baralho: { novos, revisar, falta }. */
         async function cargaDeAmanha(foto) {
             const grupos = await db.all(`select case when odid then odid else did end d, sum(type=2 and queue in (2,-2,-3) and v<=?1), sum(type=2 and queue in (2,-2,-3) and v=?1+1), sum(type=0 and queue<>-1)
                 from (select *, case when odid and odue then odue else due end v from cards) group by d`, foto.hoje);
@@ -97,7 +99,7 @@ export default {
                 const [sobra, vencem, novos] = juntar(b);
                 return contas.amanha({ vencem, sobra, novos, limiteRevisoes: u.currentDeck.limits.review ?? c.reviewsPerDay, limiteNovos: u.currentDeck.limits.new ?? c.newPerDay });
             }));
-            return partes.reduce((t, x) => t + x, 0);
+            return partes.reduce((t, x) => ({ novos: t.novos + x.novos, revisar: t.revisar + x.revisar, falta: t.falta + x.novos + x.revisar }), { novos: 0, revisar: 0, falta: 0 });
         }
 
         const estudo = criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha });
@@ -144,20 +146,20 @@ export default {
             const { soma, segundos } = foto;
             if (!soma.falta) {
                 const linha = h("p", { class: "pe-s" }, " ");
-                cargaDeAmanha(foto).then((q) => { linha.textContent = q ? `Amanhã: cerca de ${cartoes(q)}, ${contas.minutos(q, segundos)} min.` : "Nada marcado para amanhã."; }, console.error);
+                cargaDeAmanha(foto).then((q) => { linha.textContent = q.falta ? `Amanhã: cerca de ${cartoes(q.falta)}, ${minutosDoDia(q, segundos)} min.` : "Nada marcado para amanhã."; }, console.error);
                 return h("div", { class: "pe-cd ms-pronto" }, h("span", { class: "ms-ok" }, icone("ok")), h("div", null, h("h3", null, "Pronto por hoje"), linha));
             }
             const cor = (classe, q, um, muitos) => q > 0 && h("span", null, h("i", { class: classe }), `${n(q)} ${q === 1 ? um : muitos}`);
             return h("div", { class: "pe-cd" },
-                h("div", { class: "ms-dia" }, h("span", null, h("span", { class: "pe-num" }, n(soma.falta)), soma.falta === 1 ? "cartão" : "cartões"), h("span", { class: "pe-v" }, `cerca de ${contas.minutos(soma.falta, segundos)} min`)),
+                h("div", { class: "ms-dia" }, h("span", null, h("span", { class: "pe-num" }, n(soma.falta)), soma.falta === 1 ? "cartão" : "cartões"), h("span", { class: "pe-v" }, `cerca de ${minutosDoDia(soma, segundos)} min`)),
                 h("div", { class: "ms-lg" }, cor("novo", soma.novos, "novo", "novos"), cor("apr", soma.aprendendo, "volta hoje", "voltam hoje"), cor("rev", soma.revisar, "revisão", "revisões")),
                 botao("Estudar agora", () => void estudo.comecar({ tipo: "tudo", nome: "Hoje", fila: foto.baralhos.filter((b) => b.falta).map((b) => b.did) })),
-                contas.minutos(soma.falta, segundos) > 5 && botao("Só tenho 5 minutos", () => void estudo.cincoMinutos(foto), "q ms-menor"));
+                minutosDoDia(soma, segundos) > 5 && botao("Só tenho 5 minutos", () => void estudo.cincoMinutos(foto), "q ms-menor"));
         }
         function pecas(foto) {
             const s = foto.sequencia, marcada = ler().dataDaProva, falta = marcada ? diasEntre(foto.hojeISO, marcada) : -1;
             // a data respondida no começo espera aqui até a pessoa dizer o que cai na prova
-            const p = ponte.provas[0] ?? (falta >= 0 ? { falta: falta ? dias(falta) : "É hoje", nome: "Escolha os baralhos" } : null);
+            const p = ponte.provas[0] ?? (falta >= 0 ? { falta: falta ? dias(falta) : "É hoje", nome: "Escolha os decks" } : null);
             const r = foto.ritmo, sequencia = (b, nota) => [h("small", null, icone("fogo"), "Sequência"), h("b", null, b), h("small", null, nota)];
             return h("div", { class: "ms-dois" },
                 r ? h("button", { type: "button", class: "pe-cd", onclick: () => ponte.treino?.abrirSequencia() }, ...sequencia(r.dias ? dias(r.dias) : "Comece hoje", r.hojeConta ? (r.folgas ? plural(r.folgas, "folga guardada", "folgas guardadas") : "Hoje já conta") : `${r.faltam === 1 ? "Falta" : "Faltam"} ${cartoes(r.faltam)} hoje`))
@@ -170,7 +172,7 @@ export default {
             const linha = h("div", { class: "ms-br", style: `--nivel:${nivel}` },
                 h("button", { type: "button", class: "pe-rw", onclick: estudar, "aria-label": `${b.nome}: ${b.falta ? `${cartoes(b.falta)} hoje` : "nada para hoje"}, ${pct}% já começado` },
                     h("span", { class: "pe-g" }, b.nome, b.total > 0 && h("small", null, `${n(b.vistos)} de ${n(b.total)} já vistos`), b.total > 0 && h("span", { class: "ms-pb" }, h("i", { style: `width:${pct}%` }))), h("span", { class: "pe-v" }, b.falta ? `${n(b.falta)} hoje` : "✓"), !b.filhos.length && h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")),
-                b.filhos.length > 0 && h("button", { type: "button", class: "ms-abre", "aria-expanded": String(aberto), "aria-label": `${aberto ? "Recolher" : "Mostrar"} os baralhos de ${b.nome}`, onclick: () => { aberto ? abertos.delete(b.did) : abertos.add(b.did); desenhar(); } }, icone("baixo")));
+                b.filhos.length > 0 && h("button", { type: "button", class: "ms-abre", "aria-expanded": String(aberto), "aria-label": `${aberto ? "Recolher" : "Mostrar"} os decks de ${b.nome}`, onclick: () => { aberto ? abertos.delete(b.did) : abertos.add(b.did); desenhar(); } }, icone("baixo")));
             return [linha, ...(aberto ? b.filhos.flatMap((f) => linhaDoBaralho(f, nivel + 1)) : [])];
         }
         /** O tempo escolhido no começo ainda vale? Cada baralho a mais soma outro limite de novos. */
@@ -180,7 +182,7 @@ export default {
             const usos = await ajustes.presetsDe(foto.baralhos), id = usos[0].id;
             if (usos.some((x) => x.id !== id || x.proprio)) return null;
             const { novos } = await ajustes.valores(id, foto.baralhos), cada = contas.novosEmCada(resposta.minutos, foto.segundos, q);
-            return novos * q > contas.novosPara(resposta.minutos, foto.segundos) * 1.25 && cada < novos ? { id, q, soma: novos * q, cada, minutos: resposta.minutos } : null;
+            return novos * q > novosNoTempo(resposta.minutos, foto.segundos) * 1.25 && cada < novos ? { id, q, soma: novos * q, cada, minutos: resposta.minutos } : null;
         }
         function avisoDeTempo({ id, q, soma, cada, minutos }) {
             const dividir = botao(`Usar ${n(cada)} em cada`, async () => {
@@ -193,7 +195,7 @@ export default {
                 }
                 await aoVoltar();
             });
-            return h("div", { class: "pe-cd ms-copia" }, h("h3", null, `São ${n(soma)} novos por dia em ${n(q)} baralhos`), h("p", { class: "pe-s" }, `É mais do que cabe nos seus ${minutos} minutos, contando as revisões que vêm depois.`),
+            return h("div", { class: "pe-cd ms-copia" }, h("h3", null, `São ${n(soma)} novos por dia em ${n(q)} decks`), h("p", { class: "pe-s" }, `É mais do que cabe nos seus ${minutos} minutos, contando as revisões que vêm depois.`),
                 h("div", { class: "pe-dupla" }, botao("Deixar assim", () => { guardar({ semDividir: q }); dados.acerto = null; desenhar(); }, "q"), dividir));
         }
         /** Quem importou os cartões antes de responder às perguntas ainda está com os valores de fábrica do Anki. */
@@ -205,6 +207,12 @@ export default {
             if (!foto.total || foto.nuvem || !syncAuth() || Date.now() < (ler().adiarNuvem ?? 0)) return null;
             return h("div", { class: "pe-cd ms-copia" }, h("h3", null, "Falta enviar os cartões"), h("p", { class: "pe-s" }, "Você entrou no AnkiWeb, mas os cartões continuam só neste aparelho."),
                 h("div", { class: "pe-dupla" }, botao("Agora não", () => { guardar({ adiarNuvem: Date.now() + 3 * DIA }); desenhar(); }, "q"), botao("Enviar", () => void onSync().then(aoVoltar))));
+        }
+        /** Um baralho assinado tem versão nova. */
+        function avisoDeGrupo() {
+            const a = ponte.grupo?.aviso();
+            return a && h("div", { class: "pe-cd ms-copia" }, h("h3", null, `Versão nova de "${a.nome}"`), h("p", { class: "pe-s" }, `${a.autor} mudou o deck. Veja o que mudou antes de atualizar.`),
+                h("div", { class: "pe-dupla" }, botao("Depois", () => { a.adiar(); desenhar(); }, "q"), botao("Ver", a.ver)));
         }
         function avisoDeCopia(foto) {
             const cfg = ler(), ultima = Math.max(cfg.copia ?? 0, foto.nuvem), agora = Date.now();
@@ -221,9 +229,9 @@ export default {
             }
             topo.replaceChildren(...(dados.total ? [h("header", { class: "ms-cab" }, h("h1", null, "Hoje"), redondo("Ajustes", "cog", () => void ajustes.abrir())), ...(faltaPlano(dados) ? [avisoDePlano()] : []), cartaoDoDia(dados), pecas(dados), ...(dados.acerto && !ponte.provas.length ? [avisoDeTempo(dados.acerto)] : [])] : [semCartoes()]));
             lista.replaceChildren(...(dados.baralhos.length ? [
-                h("div", { class: "pe-hd" }, "Baralhos", h("button", { type: "button", onclick: () => void telas.abrir("baralhos", { deHoje: true }) }, "Gerenciar")),
+                h("div", { class: "pe-hd" }, "Decks", h("button", { type: "button", onclick: () => void telas.abrir("baralhos", { deHoje: true }) }, "Gerenciar")),
                 h("div", { class: "pe-ls" }, dados.baralhos.flatMap((b) => linhaDoBaralho(b))),
-            ] : []), ...[avisoDeNuvem(dados) ?? avisoDeCopia(dados)].filter(Boolean));
+            ] : []), ...[avisoDeGrupo(), avisoDeNuvem(dados) ?? avisoDeCopia(dados)].filter(Boolean));
         }
         function encaixar() {
             const area = document.querySelector(".deck-browser .content");
@@ -276,6 +284,7 @@ export default {
         ponte.aoTreinar = () => { telas.atualizar(); ajustes.atualizar(); void aoVoltar(); };
         ponte.aoLigarTreino = () => { telas.aoLigarTreino(); void aoVoltar(); };
         ponte.aoLigarCriar = () => { telas.aoLigarCriar(); void aoVoltar(); };
+        ponte.aoMudarGrupo = () => { telas.atualizar(); void aoVoltar(); };
         api.hooks.deckBrowserDidRender.append(aoVoltar);
         api.hooks.profileDidOpen.append(() => {
             dados = null;
@@ -304,7 +313,7 @@ export default {
         api.setConfigAction(() => void ajustes.abrir());
         api.onUnload(() => {
             rodada++;
-            Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null, aoLigarCriar: null });
+            Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null, aoLigarCriar: null, aoMudarGrupo: null });
             document.removeEventListener("click", aoBaixar, true);
             document.removeEventListener("visibilitychange", aoVoltarAoApp);
             raiz.style.removeProperty("--ms-letra");

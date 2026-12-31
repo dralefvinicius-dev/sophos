@@ -61,6 +61,12 @@ export class Filter<Value, Args extends unknown[] = []> {
         return () => this.remove(listener);
     }
 
+    /** Adds a listener that runs before the others, so it sees the value as the app made it. */
+    prepend(listener: (value: Value, ...args: Args) => Value): () => void {
+        this.listeners.unshift(listener);
+        return () => this.remove(listener);
+    }
+
     remove(listener: (value: Value, ...args: Args) => Value): void {
         this.listeners = this.listeners.filter((l) => l !== listener);
     }

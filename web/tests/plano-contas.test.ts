@@ -83,3 +83,20 @@ test("provas que dividem cartões: só muda quem teve a conta alterada", () => {
     assert.deepEqual(c.ajustarVizinhas([k], [k, b], m({ a: 15 }), m({ a: 12, b: 27 })), [{ id: "a", porDia: 10, mantido: 12 }, b]);
     assert.deepEqual(c.ajustarVizinhas([k], [k, b], m({ a: 15 }), m({ a: 6, b: 27 })), [{ id: "a", porDia: 6 }, b]);
 });
+
+test("limites: a soma dos decks é a conta da prova, todo dia, e nenhum cartão fica de fora", () => {
+    const quatro = arvore({ adm: null, con: null, civ: null, tri: null });
+    const falta = new Map([["adm", 242], ["con", 397], ["civ", 141], ["tri", 97]]);
+    const p = { id: "p", tipo: "baralhos", dids: [...falta.keys()], data: "2027-03-14", reta: 10, porDia: 14 };
+    let dias = 0;
+    for (; [...falta.values()].some((n) => n); dias++) {
+        const baralhoDoNovo = new Map([...falta].flatMap(([d, n]) => [...ids(n, d)].map((i) => [i, d])));
+        const l = c.limitesDoPlano({ arvore: quatro, recs: [], provas: [p], partes: new Map([["p", { proprios: new Set(baralhoDoNovo.keys()) }]]), atrasados: new Map(), vencemHoje: new Map(), baralhoDoNovo, hojeISO: "2026-12-31" });
+        const hoje = [...falta.keys()].map((d) => l.get(d).new);
+        if (!dias) assert.deepEqual(hoje, [4, 6, 2, 2]);
+        assert.equal(hoje.reduce((a, b) => a + b), 14);
+        for (const d of falta.keys()) falta.set(d, Math.max(0, falta.get(d) - l.get(d).new));
+        assert.ok(dias < 70);
+    }
+    assert.ok(dias <= 63, String(dias));
+});

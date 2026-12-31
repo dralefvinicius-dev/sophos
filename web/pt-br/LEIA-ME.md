@@ -28,38 +28,38 @@ limites) e `plano-de-estudo.js` (as telas). Testes das contas: `bun test tests/p
 
 - **Onde guarda o plano:** na configuração da coleção, chave `sophosPlano`, com os limites de antes. Vai junto na cópia de
   segurança e na sincronização.
-- **O que muda:** os limites "Este baralho" (`reviewLimit` e `newLimit`), nunca os do preset. A única mudança no preset é a
-  ordem das revisões, que só existe lá; ela também é guardada e devolvida. Outros baralhos com o mesmo preset seguem essa
+- **O que muda:** os limites "Este deck" (`reviewLimit` e `newLimit`), nunca os do preset. A única mudança no preset é a
+  ordem das revisões, que só existe lá; ela também é guardada e devolvida. Outros decks com o mesmo preset seguem essa
   ordem enquanto durar a recuperação.
 - **Ordem na recuperação:** a que o manual do Anki recomenda para fila grande, com o que você está mais perto de esquecer
   primeiro (com FSRS, chance de lembrar crescente; sem FSRS, atraso relativo).
-- **Quando recalcula:** ao abrir o app e ao voltar à lista de baralhos, uma vez por dia. Tudo de uma vez entra como um só
+- **Quando recalcula:** ao abrir o app e ao voltar à lista de decks, uma vez por dia. Tudo de uma vez entra como um só
   "Desfazer".
 - **Mudança feita à mão** num limite durante o plano é respeitada: o plano solta aquele limite e não mexe mais nele.
 - **Desligar a extensão** devolve os limites e guarda o plano; ligar de novo retoma.
-- **Nenhum cartão é remarcado nem apagado.** A reta final e as provas por etiqueta usam baralhos filtrados, que são
+- **Nenhum cartão é remarcado nem apagado.** A reta final e as provas por etiqueta usam decks filtrados, que são
   desfeitos sozinhos e devolvem os cartões.
 
 ## Extensão "Modo simples"
 
 Fica em `../src/minhas-extensoes/`: `modo-simples.js` (tela Hoje e liga/desliga), `modo-simples-estudo.js` (estudo, arrastar,
 5 minutos e tela do fim), `modo-simples-ajustes.js`, `modo-simples-contas.js` (as contas, sem tela) e
-`modo-simples-estilo.js`. As telas Mais e Baralhos ficam em `modo-simples-telas.js`; o visual de Criar, Cartões, Progresso,
+`modo-simples-estilo.js`. As telas Mais e Decks ficam em `modo-simples-telas.js`; o visual de Criar, Cartões, Progresso,
 avisos e menus fica em `modo-simples-janelas.js` e `modo-simples-janelas-estilo.js`. Testes das contas: `bun test tests`,
 dentro de `web`.
 
 - **Telas originais:** só ficam escondidas por CSS, com classes no `<html>` (`ms-on`, `ms-lista`, `ms-estudo`,
   `ms-trocando`). Desligar a extensão tira as classes e o que foi acrescentado, e devolve as 6 abas originais.
 - **Cinco abas (só no celular):** Hoje, Criar, Cartões, Progresso e Mais. O menu original inteiro continua em Mais,
-  "Ferramentas do Anki", e a lista original em Baralhos, "Ver a lista original do Anki". Sincronizar virou "Cópia na nuvem".
+  "Ferramentas do Anki", e a lista original em Decks, "Ver a lista original do Anki". Sincronizar virou "Cópia na nuvem".
 - **Progresso:** abre em todos os cartões e esconde os gráficos ainda sem dados. **Cartões:** abre com todos, não com o
-  baralho atual. O baralho atual deixa de ser o "Padrão" quando ele está vazio.
-- **Estudar agora:** passa por um baralho de cada vez, sem mover cartões. Mostra os 4 botões do Anki; nos Ajustes
+  deck atual. O deck atual deixa de ser o "Padrão" quando ele está vazio.
+- **Estudar agora:** passa por um deck de cada vez, sem mover cartões. Mostra os 4 botões do Anki; nos Ajustes
   dá para usar 2, em que "Errei" grava De novo e "Acertei" grava Bom.
-- **Só tenho 5 minutos:** usa um baralho filtrado temporário, apagado no fim, ao sair ou na próxima abertura do app. O que
-  foi respondido nele é somado ao dia do baralho de origem (`updateStats`), senão o limite do dia não diminuiria.
+- **Só tenho 5 minutos:** usa um deck filtrado temporário, apagado no fim, ao sair ou na próxima abertura do app. O que
+  foi respondido nele é somado ao dia do deck de origem (`updateStats`), senão o limite do dia não diminuiria.
 - **Arrastar:** um script dentro do cartão avisa o app por `pycmd("sophos:arrastar:N")`. Só vale com a resposta à vista.
-- **Ajustes:** gravam no preset do baralho atual, com os valores de antes guardados para "Voltar aos valores de antes". O
+- **Ajustes:** gravam no preset do deck atual, com os valores de antes guardados para "Voltar aos valores de antes". O
   FSRS fica sempre ligado e otimizado (`cuidarDoMotor`), a não ser que a chave "Motor do Anki" seja desligada.
 - **Otimização do FSRS:** é a do próprio motor (`updateDeckConfigs`, modo 2), feita ao abrir a tela Hoje, com pelo menos 300
   revisões e uma vez por mês, como o manual do Anki recomenda. Ele só troca os parâmetros se os novos preverem melhor o
@@ -69,17 +69,24 @@ dentro de `web`.
   depois de importar; depois, pelo cartão "Monte o seu plano" ou pelos Ajustes. Grava no último botão: novos por dia,
   revisões e, para quem ainda não tem histórico, retenção de 90% e FSRS ligado. Quem já estuda há mais de 30 dias ou tem
   mais de 1.000 respostas (`veterano`) não é interrompido. Usa o preset "Padrão" (nº 1)
-  em vez de criar outro, porque é ele que todo baralho novo recebe. Fica no lugar das boas-vindas originais, e o aviso de
+  em vez de criar outro, porque é ele que todo deck novo recebe. Fica no lugar das boas-vindas originais, e o aviso de
   armazenamento aparece depois das perguntas.
-- **Tempo por dia:** 9 s por cartão (ou a média da pessoa) e 11 respostas por cartão novo. O limite do Anki é por baralho:
-  se a soma passar do tempo escolhido, a tela Hoje oferece dividir.
-- **Data da prova:** fica guardada (`dataDaProva`) até a pessoa escolher os baralhos no Plano de estudo.
+- **Tempo por dia** (`tempo-contas.js`, a mesma conta em Hoje, no começo e nas provas): sem histórico, 9 s por resposta e duas
+  respostas no primeiro dia de um cartão novo; com 20 cartões ou mais, a média da pessoa em 90 dias. Quantas revisões cada
+  novo pede depois de N dias vem do simulador do próprio Anki (FSRS padrão, 90%), até 10. O limite do Anki é por deck: se a
+  soma passar do tempo escolhido, a tela Hoje oferece dividir.
+- **Data da prova:** as perguntas do começo usam a conta de "Nova prova" (`ponte.contaDoComeco`) e, no último botão, já criam a
+  prova com todos os decks. Se não couber no tempo, a pessoa escolhe entre ver todos e ficar no que cabe. Sem cartões, ou a
+  dez dias ou menos da prova, a data só fica guardada (`dataDaProva`) até ela acertar o plano em Prova, na tela Hoje.
+- **Visual dos cartões:** o estilo do Anki e os que são só letra comum em preto no branco (`estiloSimples`) seguem o desenho
+  do app, no meio da tela. É só na exibição: o tipo de nota não muda, e cartão com qualquer regra a mais fica como está.
+- **"Deck", e não "baralho":** `pt-br/deck.mjs` troca a palavra nas traduções e mensagens do Anki quando elas chegam à tela.
 
 ## Extensão "Treino"
 
 Aba Treino, sequência com folgas, níveis e um Progresso em português. Vem ligada; desligar devolve as abas de antes.
 
-- **Só leitura.** Combinar, Certo ou errado e Simulado não gravam resposta, data nem intervalo. Recordes e um simulado pela metade ficam na configuração da extensão. A exceção é "Estudar os N que errei", no fim do simulado: monta um baralho filtrado do Anki e conta como estudo normal (a tela avisa).
+- **Só leitura.** Combinar, Certo ou errado e Simulado não gravam resposta, data nem intervalo. Recordes e um simulado pela metade ficam na configuração da extensão. A exceção é "Estudar os N que errei", no fim do simulado: monta um deck filtrado do Anki e conta como estudo normal (a tela avisa).
 - **Perguntas** (`treino-perguntas.js`): saem dos próprios cartões, sem inteligência artificial nem internet. A resposta errada é a de outro cartão da mesma matéria, a outra metade de um "X ou Y?" ou um prazo ou termo trocado. Cartões que já são "Certo ou errado" entram primeiro. Fórmulas, só áudio e oclusão de imagem ficam de fora.
 - **Progresso**: a mesma função do motor usada no gráfico "Recuperabilidade" (`extract_fsrs_retrievability`). Com menos de 20 cartões vistos, mostra "poucos dados".
 - **Sequência**: conta o dia com 10 cartões, ou com todos os do dia se forem menos. A cada 6 dias, 1 folga (no máximo 2), usada sozinha. Os dias ganhos ficam guardados, para uma mudança de fuso não os apagar.
@@ -90,7 +97,11 @@ Aba Treino, sequência com folgas, níveis e um Progresso em português. Vem lig
 Transforma lei, PDF, resposta de IA ou imagem em cartões, sempre com revisão antes de salvar. Vem ligada; desligada, a aba Criar volta a abrir o editor, e os cartões já criados continuam funcionando.
 
 - **Leitura da lei** (`criar-lei.js`): separa artigo, parágrafo, inciso, alínea e pena. O que vem riscado do Planalto fica de fora e é contado; se o risco se perdeu na cópia e o mesmo trecho aparece duas vezes, a pessoa escolhe qual vale. O ADCT e os textos aprovados por decreto recomeçam a numeração e não se misturam com a parte principal.
-- **Sugestões** (`criar-sugestoes.js`): lacuna, certo ou errado e pergunta, por regras, sem inteligência artificial nem internet.
+- **Sugestões** (`criar-sugestoes.js`): lacuna, certo ou errado e pergunta, por regras, sem inteligência artificial nem internet. O item longo de uma lista é encurtado com "(...)", e a lista grande vira blocos de até 8. A troca de palavra do certo ou errado não acontece perto de "ninguém", "nenhum", "nem", "só" e "somente", e "poderá/deverá" aparece no máximo uma vez por artigo. A revisão mostra os artigos que ficaram sem cartão.
+- **Leis conhecidas** (`criar-leis.js`): matéria de cada lei, aviso para lei anterior à Constituição de 1988 e os dispositivos que pedem conferência (hoje, o art. 15, III, do CTN).
+- **Texto que não é lei**: a tela oferece primeiro a ajuda da IA. Na busca automática, julgado, ementa, exemplo e enunciado de questão ficam de fora, e não há certo ou errado.
+- **Dados pessoais** (`criar-pessoal.js`): CPF, nome e e-mail da marca-d'água do PDF saem do texto antes de virar cartão, e um deck com CPF em algum cartão não é publicado em grupo.
+- **Antes de salvar**: mais de 40 cartões vêm desmarcados, e a confirmação mostra o total e os dias de novos. "Você talvez já tenha" compara com os cartões que já existem. O que ficar de fora continua em "Esperando você revisar" até a pessoa descartar.
 - **PDF** (`criar-pdf.js`): usa o PDF.js da Mozilla (`static/pdf`, licença Apache 2.0) no próprio aparelho. PDF escaneado avisa que não há texto.
 - **Ajuda da IA** (`criar-ia.js`): monta um pedido para copiar e lê a resposta colada. O app não envia nada.
 - **Imagem** (`criar-imagem.js`): usa o tipo "oclusão de imagem" do próprio Anki.
@@ -98,6 +109,19 @@ Transforma lei, PDF, resposta de IA ou imagem em cartões, sempre com revisão a
 - **No estudo** (`criar-fonte.js`): a fonte aparece só depois da resposta, com "Abrir o artigo" e "Corrigir".
 
 Testes: `tests/criar.test.ts`.
+
+## Extensão "Decks em grupo"
+
+Publica um deck num link com número de versão e assina os de outras pessoas. Vem ligada; desligar mantém os cartões.
+
+- **O que vai** (`grupo-dados.js`): perguntas, respostas, artigos, etiquetas e imagens. Datas, respostas, opções e a marca pessoal (`marked`, `leech`) nunca vão. Quem assina manda ao servidor só o id do link.
+- **Atualizar**: usa a importação de .apkg do próprio Anki, sem datas nem opções. Antes de gravar, mostra o que mudou (`grupo-contas.js`). Se os dois lados mudaram o mesmo cartão, a pessoa escolhe. O que saiu do grupo fica pausado. Tudo é uma ação só no Desfazer; se o app fechar no meio, termina na próxima abertura.
+- **Segurança** (`grupo-limpar.js`): scripts, eventos, links perigosos e imagens de outros sites saem dos cartões na chegada e, de novo, toda vez que o cartão aparece. Usa o DOMPurify (`vendor/`, licença Apache 2.0 ou MPL 2.0).
+- **Servidor** (`servidor/`): guarda arquivos num espaço privado do Vercel Blob, sem banco de dados nem contas. Só publica quem tem um código. O segredo de cada deck fica no app de quem publicou; o servidor não o guarda.
+
+Para ligar no seu endereço, crie um espaço privado do Vercel Blob no projeto e a variável `GRUPO_CODIGOS`, com os códigos separados por vírgula (12 letras ou mais em cada um). Sem isso, o resto do app funciona e a tela avisa que os decks em grupo não foram ligados.
+
+Testes: `tests/grupo.test.ts`.
 
 ## Extensão "Toque duplo"
 

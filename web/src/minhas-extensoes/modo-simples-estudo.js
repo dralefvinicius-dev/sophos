@@ -6,7 +6,8 @@
  * e a tela do fim.
  */
 import { botao, cartoes, dias, h, n, ponte, semAtalhos } from "./comum.js";
-import { cabemEm5Min, estiloDeFabrica, minutos, prazo as falarPrazo, textoFalado } from "./modo-simples-contas.js";
+import { cabemEm5Min, estiloDeFabrica, estiloSimples, prazo as falarPrazo, textoFalado } from "./modo-simples-contas.js";
+import { minutosDoDia } from "./tempo-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
@@ -28,6 +29,8 @@ addEventListener("touchend",()=>{if(!t)return;const m=t.ida?t.mira:0;if(m){w.sop
 addEventListener("touchcancel",solta,{passive:true})})()</script>`;
 const SEM_GESTO = `<script>window.sophosArrasta=false;(()=>{const a=document.getElementById("qa");if(a){a.style.transition="none";a.style.transform=""}})()</script>`;
 const LETRA = `<style>.card{font-family:-apple-system,system-ui,sans-serif;font-size:calc(24px*LETRA);line-height:1.36}html{touch-action:pan-y}body.card{box-sizing:border-box;min-height:100vh;margin:0;padding:20px;display:flex;flex-direction:column}#qa{width:100%;margin:auto 0}</style>`;
+/** Só para o visual básico que não é o do Anki, que já vem no meio. As listas continuam pela esquerda, para dar para ler. */
+const NO_MEIO = `<style>.card{text-align:center}#qa{text-wrap:balance}#qa ul,#qa ol{text-align:left;text-wrap:wrap}</style>`;
 
 export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha }) {
     const { backend, db } = api, raiz = document.documentElement;
@@ -250,6 +253,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
             linha("lap", "Editar", () => api.actions.onEditCurrent()),
             linha("rel", "Pular até amanhã", () => void api.reviewer.buryCurrentCard()),
             linha("alvo", "Marcar para ver depois", () => void api.reviewer.toggleMark()),
+            ponte.grupo?.doGrupo(api.reviewer.card?.noteId) && linha("fala", "Sugerir correção", () => ponte.grupo.sugerir(api.reviewer.card.noteId)),
             linha("cog", "Todas as opções do Anki", () => document.querySelector(".reviewer-bar .side.end > button:last-child")?.click())));
     }
 
@@ -282,13 +286,13 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
             if (!s.feitos) return void api.main.reset();
             const [foto, r, errados] = await Promise.all([fotografar(), db.first("select count(distinct cid), sum(time), sum(ease>1), count(*) from revlog where id>=? and ease>0", s.ini), db.all("select distinct cid from revlog where id>=? and ease=1", s.ini)]);
             const treinar = ponte.treino && errados.length > 0, ritmo = foto.ritmo;
-            const falta = foto.soma.falta, amanha = falta ? 0 : await cargaDeAmanha(foto), [vistos, ms, certos, respostas] = r.map((x) => Number(x ?? 0));
+            const falta = foto.soma.falta, amanha = falta ? null : await cargaDeAmanha(foto), [vistos, ms, certos, respostas] = r.map((x) => Number(x ?? 0));
             const linha = (a, b) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a), h("span", { class: "pe-v" }, b));
             fim = h("dialog", { class: "pe ms-fim", "aria-label": falta ? "Boa!" : "Pronto por hoje", onkeydown: semAtalhos, onclose: () => { fim?.remove(); fim = null; } },
                 h("div", { class: "ms-fim-meio" }, h("div", { class: "ms-ok grande" }, icone("ok")), h("h1", { tabindex: "-1" }, falta ? "Boa!" : "Pronto por hoje"),
                     h("p", null, !falta ? "Você fechou os cartões do dia." : s.tipo === "baralho" && s.nome ? `Você fechou ${s.nome} por hoje.` : `Você estudou ${cartoes(vistos)}.`),
                     h("div", { class: "pe-ls" }, linha("Cartões", n(vistos)), linha("Acertos", `${Math.round((certos / Math.max(1, respostas)) * 100)}%`), linha("Tempo", `${Math.max(1, Math.round(ms / 60000))} min`), ritmo ? linha("Sequência", ritmo.hojeConta ? dias(ritmo.dias) : `faltam ${n(ritmo.faltam)} hoje`) : !ponte.treino && linha("Sequência", dias(foto.sequencia.dias)), ritmo && linha("Nível", `${n(ritmo.nivel)}, faltam ${cartoes(ritmo.falta)}`),
-                        falta ? linha("Ainda faltam hoje", `${cartoes(falta)}, ${minutos(falta, foto.segundos)} min`) : linha("Amanhã", amanha ? `cerca de ${cartoes(amanha)}, ${minutos(amanha, foto.segundos)} min` : "nada marcado"))),
+                        falta ? linha("Ainda faltam hoje", `${cartoes(falta)}, ${minutosDoDia(foto.soma, foto.segundos)} min`) : linha("Amanhã", amanha.falta ? `cerca de ${cartoes(amanha.falta)}, ${minutosDoDia(amanha, foto.segundos)} min` : "nada marcado"))),
                 h("div", { class: "ms-fim-pe" }, treinar && botao(errados.length === 1 ? "Treinar o que errei" : `Treinar os ${n(errados.length)} que errei`, () => { telaMudou(); fim?.close(); ponte.treino?.treinarErros(errados.map(([c]) => String(c))); }, "q"), botao("Concluir", () => { telaMudou(); fim?.close(); })));
             document.body.append(fim);
             fim.showModal();
@@ -351,7 +355,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     api.hooks.cardWillShow.append((html, cartao, lado) => {
         if (lado !== "reviewQuestion" && lado !== "reviewAnswer") return html;
         const css = api.reviewer.rendered?.notetype?.config?.css;
-        return `${html}${estiloDeFabrica(css) ? LETRA.replace("*LETRA", `*${raiz.style.getPropertyValue("--ms-letra") || 1}`) : ""}${lado === "reviewAnswer" ? GESTO : SEM_GESTO}`;
+        return `${html}${estiloSimples(css) ? LETRA.replace("*LETRA", `*${raiz.style.getPropertyValue("--ms-letra") || 1}`) + (estiloDeFabrica(css) ? "" : NO_MEIO) : ""}${lado === "reviewAnswer" ? GESTO : SEM_GESTO}`;
     });
     api.hooks.webviewDidReceiveBridgeCommand.append((r, cmd) => {
         const [, acao, valor] = /^sophos:(mira|arrastar):([013])$/.exec(cmd) ?? [];

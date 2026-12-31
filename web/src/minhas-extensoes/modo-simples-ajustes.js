@@ -152,10 +152,10 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         notaBotoes();
         return [
             h("header", { class: "ms-cab" }, h("button", { type: "button", class: "ms-rd", "aria-label": "Voltar", onclick: fechar }, icone("volta")), h("h1", { tabindex: "-1" }, "Ajustes")),
-            usados.length > 1 && h("div", { class: "pe-ls", style: "margin-bottom:12px" }, linha("Vale para", lista("Vale para", usados.map((x) => [String(x.config.id), `${x.config.name} (${plural(x.useCount, "baralho", "baralhos")})`]), id, (v) => { escolhido = v; void atualizar(); }))),
+            usados.length > 1 && h("div", { class: "pe-ls", style: "margin-bottom:12px" }, linha("Vale para", lista("Vale para", usados.map((x) => [String(x.config.id), `${x.config.name} (${plural(x.useCount, "deck", "decks")})`]), id, (v) => { escolhido = v; void atualizar(); }))),
             h("div", { class: "pe-ls" },
-                linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada baralho"),
-                linha("Revisões por dia", passo("revisões por dia", c.reviewsPerDay, 0, 9999, 10, (v) => void mudar({ reviewsPerDay: v })), "Em cada baralho"),
+                linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada deck"),
+                linha("Revisões por dia", passo("revisões por dia", c.reviewsPerDay, 0, 9999, 10, (v) => void mudar({ reviewsPerDay: v })), "Em cada deck"),
                 linha("Lembrar de", u.fsrs ? lista("Lembrar de", retencoes, String(porcento), (v) => void mudar({ desiredRetention: Number(v) / 100 })) : h("button", { type: "button", class: "ms-ligar", onclick: (e) => void ligarFsrs(e.currentTarget, id, c.desiredRetention) }, "Ligar"), u.fsrs ? "Quanto maior, mais revisões" : "FSRS desligado. Ele calcula melhor a hora de cada cartão voltar"),
                 linha("Botões", segmento)),
             nota,

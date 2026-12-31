@@ -13,6 +13,8 @@ export function normal(t) {
 }
 /** As palavras que dizem do que o texto trata, sem plural nem gênero ("públicos" e "pública" contam como iguais). */
 export const palavras = (t) => normal(t).split(" ").filter((p) => p && !VAZIAS.has(p) && (p.length > 2 || /\d/.test(p))).map((p) => (p.length > 4 ? p.replace(/(oes|aes|ao)$/, "").replace(/s$/, "").replace(/[aeo]$/, "") : p));
+/** Palavras de qualquer pergunta: dizem o que se quer saber, e não sobre o quê. */
+const DO_ENUNCIADO = new Set(palavras("relevância importância sentido característica principal conceito definição diferença diferencia exemplo classificação função papel significado significa consequência requisito espécie tipo natureza objetivo finalidade fundamento origem critério elemento aspecto ponto teoria princípio norma regra lei direito dois duas três quatro cinco seis sete oito dez primeiro primeira segunda consiste refere define explica cite caracteriza diz acontece serve pode possível exige garante implica citado previsto prevista art"));
 const maiuscula = (t) => t.replace(/^(["“(]?)(\p{L})/u, (_, a, l) => a + l.toUpperCase());
 const semPonto = (t) => t.replace(/[\s.;:,]+$/, "");
 
@@ -102,9 +104,13 @@ export function trocada(certa, pergunta, sorte = Math.random) {
 
 const tipoDe = (p) => /(?:^|[\s:,.?])(o que|qual|quais|quem|quando|como|onde|por que|quant[oa]s?)\s/i.exec(p)?.[1].toLowerCase().replace("quais", "qual") ?? "outra";
 /** O que se pergunta: "Qual princípio veda...?" pede um princípio. */
-const nucleoDe = (p) => { const m = /(?:^|[\s:,.?])(?:qual|quais|que)\s+(?:(?:é|são|foi|foram|era|o|a|os|as)\s+)*(\p{L}{4,})/iu.exec(p); return m ? normal(m[1]).replace(/s$/, "") : ""; };
+const nucleoDe = (p) => { const m = /(?:^|[\s:,.?])(?:qual|quais|que)\s+(?:(?:é|são|foi|foram|era|o|a|os|as)\s+)*(\p{L}{3,})/iu.exec(p); return m ? normal(m[1]).replace(/s$/, "") : ""; };
 /** Resposta que é uma quantidade ("360 dias, contados..."): entre textos, ela se elimina na hora. */
 const quantia = (t) => /^(?:em |ate |no prazo de |cerca de )?(?:\d+|um|dois|tres|quatro|cinco|seis|oito|dez|doze|quinze|vinte|trinta|sessenta|noventa) ?(?:%|dias?|mes(?:es)?|anos?|horas?)/.test(normal(t));
+/** Resposta que é uma norma ("A Lei nº 8.429/1992.", "No art. 34, VII."): só confunde com outra norma. */
+const norma = (t) => /^(?:n?[ao]s? )?(?:lei|leis|decreto|emenda|sumula|art|arts|artigo|artigos|cf|ec|lc|constituicao (?:federal )?de|\d+)\b/.test(normal(t));
+/** Numa matéria com menos cartões que isto, ela inteira conta como um assunto só. */
+const MATERIA_PEQUENA = 60;
 const comum = (a, b) => { let q = 0; for (const p of a) if (b.has(p)) q++; return q; };
 /** Prepara os cartões uma vez: textos curtos, palavras e o peso de cada uma (rara vale mais). */
 export function preparar(cartoes) {
@@ -113,34 +119,69 @@ export function preparar(cartoes) {
         const julgar = c.opcoes ? null : deJulgar(c), frase = julgar ? "" : c.imgR && !c.resposta ? "" : curta(c);
         const pp = new Set(palavras(c.pergunta)), pr = new Set(palavras(frase));
         for (const p of new Set([...pp, ...pr])) vezes.set(p, (vezes.get(p) ?? 0) + 1);
-        return { ...c, julgar, frase, chave: normal(frase) || c.imgR || "", pp, pr, tipo: tipoDe(c.pergunta), nucleo: nucleoDe(c.pergunta), quantia: quantia(frase) };
+        return { ...c, julgar, frase, chave: normal(frase) || c.imgR || "", pp, pr, tipo: tipoDe(c.pergunta), nucleo: nucleoDe(c.pergunta), quantia: quantia(frase), lei: norma(frase), eco: comum(pr, pp) };
     });
     const peso = (p) => Math.log(1 + lista.length / (vezes.get(p) ?? 1));
+    // a palavra mais rara da pergunta diz do que ela trata ("flexível", em "Constituição flexível"); a que está em muitos cartões não diz ("Súmula 331")
+    const poucos = Math.max(6, lista.length * 0.04);
+    for (const c of lista) c.rara = [...c.pp].filter((p) => !DO_ENUNCIADO.has(p) && !/^\d/.test(p) && vezes.get(p) <= poucos).reduce((a, p) => (a === null || peso(p) > peso(a) ? p : a), null);
     for (const c of lista) c.norma = Math.sqrt([...c.pp].reduce((t, p) => t + peso(p) ** 2, 0)) || 1;
-    return { lista, peso };
+    const porMateria = new Map();
+    for (const c of lista) porMateria.set(c.materia, (porMateria.get(c.materia) ?? 0) + 1);
+    return { lista, peso, porMateria, soltas: new Map() };
 }
 const parecidas = (a, b, peso) => [...a.pp].reduce((t, p) => t + (b.pp.has(p) ? peso(p) ** 2 : 0), 0) / (a.norma * b.norma);
 
-/**
- * Respostas de outros cartões que confundem: mesmo assunto, mesmo tipo de pergunta e tamanho próximo.
- * Fica de fora o que também poderia estar certo: pergunta ou resposta quase igual, e resposta que já fala do tema perguntado.
- */
-export function erradas(c, { lista, peso }, quantas, sorte = Math.random) {
+/** As erradas possíveis de um cartão: [nota, cartão, eco, longe]. Veja as regras em `erradas`. */
+function possiveis(c, { lista, peso }, quantas, sorte) {
     const notas = [], tema = [...c.pp].reduce((t, p) => t + peso(p), 0) || 1, inicio = normal(c.frase).split(" ")[0];
     for (const o of lista) {
         if (o.cid === c.cid || o.nid === c.nid || o.julgar || o.opcoes || !o.chave || o.chave === c.chave || !!o.frase !== !!c.frase) continue;
-        const sim = parecidas(c, o, peso), junto = comum(o.pr, c.pr), menor = Math.min(o.pr.size, c.pr.size) || 1;
+        const sim = parecidas(c, o, peso), junto = comum(o.pr, c.pr), menor = Math.min(o.pr.size, c.pr.size) || 1, eco = comum(o.pr, c.pp);
         const falaDoTema = [...c.pp].reduce((t, p) => t + (o.pr.has(p) ? peso(p) : 0), 0) / tema;
-        if (sim > 0.6 || junto / menor > 0.6 || falaDoTema > 0.45) continue;
+        if (sim > 0.6 || junto / menor > 0.6 || falaDoTema > 0.45 || (c.pp.size > 1 && c.rara && (o.pp.has(c.rara) || o.pr.has(c.rara)))) continue;
+        const pede = c.nucleo && o.nucleo === c.nucleo;
+        const longe = !!c.frase && !eco && (o.materia !== c.materia || sim < (quantas === 1 ? 0.22 : pede ? 0.05 : 0.12));
+        if (longe && o.materia !== c.materia) continue;
         const tamanho = Math.abs(Math.log((o.frase.length + 12) / (c.frase.length + 12)));
-        notas.push([3.5 * sim + (o.frase.toLowerCase().startsWith(`${inicio} `) ? 0.4 : 0) + (o.tipo === c.tipo ? 0.9 : 0) + (c.nucleo && o.nucleo === c.nucleo ? 0.9 : 0) - (o.quantia !== c.quantia ? 2 : 0) + (o.materia === c.materia ? 0.8 : 0) + (c.topicos?.some((t) => o.topicos?.includes(t)) ? 0.8 : 0) - 1.3 * tamanho + sorte() * 0.5, o]);
+        notas.push([(longe ? -6 : 0) + 3.5 * sim + (o.frase.toLowerCase().startsWith(`${inicio} `) ? 0.4 : 0) + (o.tipo === c.tipo ? 0.9 : 0) + (pede ? 0.9 : 0) - (o.quantia !== c.quantia ? 2 : 0) - (o.lei !== c.lei ? 1.5 : 0) + (o.materia === c.materia ? 0.8 : 0) + (c.topicos?.some((t) => o.topicos?.includes(t)) ? 0.8 : 0) + 0.2 * Math.min(eco, 2) - 2.4 * tamanho + sorte() * 0.5, o, eco, longe]);
     }
+    return notas;
+}
+/**
+ * A matéria inteira conta como um assunto só? Sim nas pequenas e naquelas em que os cartões não têm palavras em comum
+ * (vocabulário, súmulas): ali nenhuma errada parece próxima, e qualquer uma da matéria serve. Medido em até 30 cartões.
+ */
+function umAssuntoSo(materia, base1) {
+    if (base1.porMateria.get(materia) < MATERIA_PEQUENA) return true;
+    if (!base1.soltas.has(materia)) {
+        const daqui = base1.lista.filter((c) => c.materia === materia && c.frase && !c.julgar && !c.opcoes), passo = Math.max(1, Math.floor(daqui.length / 30));
+        const amostra = daqui.filter((_, i) => i % passo === 0).slice(0, 30), sem = amostra.filter((c) => possiveis(c, base1, 3, () => 0).filter((x) => !x[3]).length < 3);
+        base1.soltas.set(materia, sem.length > amostra.length / 2);
+    }
+    return base1.soltas.get(materia);
+}
+
+/**
+ * Respostas de outros cartões que confundem: mesmo assunto, mesmo tipo de pergunta e tamanho próximo.
+ * Fica de fora o que também poderia estar certo (pergunta ou resposta quase igual, ou cartão que trata do mesmo
+ * termo perguntado) e o que é de outro assunto: nem a resposta nem a pergunta dele têm a ver com esta. Sozinha,
+ * no "certo ou errado", a errada precisa estar mais perto ainda. O que está longe só serve quando a matéria é um assunto só.
+ * `eco` é quantas palavras da pergunta a resposta repete: se só a certa repetisse, ela se entregaria.
+ */
+export function erradas(c, base1, quantas, sorte = Math.random) {
+    const todas = possiveis(c, base1, quantas, sorte), notas = todas.some((x) => x[3]) && !umAssuntoSo(c.materia, base1) ? todas.filter((x) => !x[3]) : todas;
+    notas.sort((a, b) => b[0] - a[0]);
     const escolhidas = [];
-    for (const [, o] of notas.sort((a, b) => b[0] - a[0])) {
-        if (escolhidas.some((e) => comum(e.pr, o.pr) / (Math.min(e.pr.size, o.pr.size) || 1) > 0.6 || e.chave === o.chave)) continue;
-        escolhidas.push(o);
-        if (escolhidas.length === quantas) break;
-    }
+    const pegar = (serve, ate) => {
+        for (const [, o, eco] of notas) {
+            if (escolhidas.length >= ate) break;
+            if (!serve(eco) || escolhidas.some((e) => comum(e.pr, o.pr) / (Math.min(e.pr.size, o.pr.size) || 1) > 0.6 || e.chave === o.chave)) continue;
+            escolhidas.push(o);
+        }
+    };
+    if (c.eco) pegar((eco) => eco >= c.eco, Math.ceil(quantas / 2));
+    pegar(() => true, quantas);
     return escolhidas.map((o) => ({ t: o.frase, i: o.frase ? undefined : o.imgR }));
 }
 
@@ -196,15 +237,23 @@ export function sortear(lista, recentes, sorte = Math.random) {
 export function montarQuestoes(cartoes, base1, { quantas, formato, recentes, sorte = Math.random }) {
     let ordem = sortear(cartoes, recentes, sorte);
     if (formato === "julgar") ordem = [...ordem.filter((c) => c.julgar).slice(0, Math.ceil(quantas / 2)), ...ordem.filter((c) => !c.julgar), ...ordem.filter((c) => c.julgar).slice(Math.ceil(quantas / 2))];
-    const feitas = [];
+    const feitas = [], semErrada = [];
     let certas = 0;
     for (const c of ordem) {
         if (feitas.length === quantas) break;
         const vale = certas === feitas.length - certas ? sorte() < 0.5 : certas < feitas.length - certas;
         const q = formato === "julgar" ? questaoDeJulgar(c, base1, vale, sorte) : questaoDeOpcoes(c, base1, sorte) ?? (formato === "misto" ? questaoDeJulgar(c, base1, vale, sorte) : null);
-        if (!q) continue;
+        if (!q) {
+            if (!vale && formato !== "opcoes") semErrada.push(c);
+            continue;
+        }
         if (q.vale) certas++;
         feitas.push(q);
+    }
+    // sem uma errada do mesmo assunto, o cartão só entra como certo, e só se a rodada não encheu
+    for (const c of semErrada) {
+        const q = feitas.length < quantas && questaoDeJulgar(c, base1, true, sorte);
+        if (q) feitas.push(q);
     }
     return embaralhar(feitas, sorte);
 }

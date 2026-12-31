@@ -8,6 +8,7 @@
  */
 import { completarDatas, montarBusca } from "./cores-da-memoria.js";
 import * as contas from "./plano-contas.js";
+import { minutosDoRitmo, ritmoDe } from "./tempo-contas.js";
 
 const CHAVE = "sophosPlano";
 const NOME_DESFAZER = "Plano de estudo";
@@ -103,14 +104,14 @@ export function criarMotor(api) {
                 ms += t;
                 dias.add(dia);
             }
-            return { porDia: dias.size ? n / dias.size : 0, segundos: n >= 20 ? Math.min(60, ms / 1000 / n) : 8 };
+            return { porDia: dias.size ? n / dias.size : 0, segundos: ritmoDe({ msRevisoes: ms, revisoes: n }).revisao };
         };
         const total = novos.reduce((t, [, n]) => t + n, 0);
         ritmoGuardado = {
             hoje: foto.hoje,
             revisoes,
             novosPorDia: novos.length >= 5 ? total / novos.length : null,
-            segundosNovo: total >= 20 ? Math.min(120, novos.reduce((t, [, , ms]) => t + (ms ?? 0), 0) / 1000 / total) : 20,
+            segundosNovo: ritmoDe({ msNovos: novos.reduce((t, [, , ms]) => t + (ms ?? 0), 0), novos: total }).novo,
         };
         return ritmoGuardado;
     }
@@ -181,6 +182,13 @@ export function criarMotor(api) {
     function carga(a, porDia, ritmo) {
         const dias = contas.cargaPorDia(a.vencem, a.proprios, a.fase === "aprender" ? porDia : 0, a.aprender);
         return dias.map((x) => ({ ...x, total: x.novos + x.revisoes, minutos: (x.novos * ritmo.segundosNovo + x.revisoes * a.segundos.segundos) / 60 }));
+    }
+
+    /** Minutos por dia: `comeco`, a média das duas primeiras semanas; `fim`, perto da prova, quando as revisões já juntaram. */
+    function tempo(a, porDia, ritmo) {
+        const g = carga(a, porDia, ritmo), media = (l) => l.reduce((t, x) => t + x, 0) / l.length, comeco = media(g.map((x) => x.minutos));
+        const s = { novo: ritmo.segundosNovo, revisao: a.segundos.segundos };
+        return { comeco, fim: Math.max(comeco, minutosDoRitmo(porDia, s, a.aprender) + (media(a.vencem) * s.revisao) / 60), s };
     }
 
     // --- gravar os limites
@@ -422,5 +430,6 @@ export function criarMotor(api) {
         },
         medirRitmo,
         carga,
+        tempo,
     };
 }

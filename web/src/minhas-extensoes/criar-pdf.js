@@ -4,6 +4,8 @@
  *
  * O arquivo não sai do aparelho. PDF escaneado não tem texto: quem chama avisa a pessoa.
  */
+import { semMarca } from "./criar-pessoal.js";
+
 let carregado = null;
 async function biblioteca() {
     const raiz = new URL("/pdf/", location.href).href;
@@ -13,10 +15,13 @@ async function biblioteca() {
 
 /** As linhas de uma página, na ordem de leitura: junta os pedaços que estão na mesma altura. */
 export function linhasDaPagina(itens) {
-    const linhas = [];
+    const linhas = [], torto = ({ transform: t }) => !!t && Math.abs(t[1]) > 0.1 * Math.hypot(t[0], t[1]), letras = (l) => l.reduce((n, x) => n + (x.str?.trim().length ?? 0), 0);
+    // texto inclinado sobre a página é marca-d'água; se quase tudo está inclinado, foi a página que girou
+    const semTortos = letras(itens.filter(torto)) < letras(itens) * 0.4;
     let atual = null;
-    for (const { str, transform, width = 0, height = 0, hasEOL } of itens) {
-        if (str === undefined) continue;
+    for (const item of itens) {
+        const { str, transform, width = 0, height = 0, hasEOL } = item;
+        if (str === undefined || (semTortos && torto(item))) continue;
         const [, , , , x, y] = transform ?? [0, 0, 0, 0, 0, 0], alto = height || Math.abs(transform?.[3] ?? 0) || 10;
         if (str.trim()) {
             if (atual && Math.abs(atual.y - y) < Math.max(2, Math.min(alto, atual.alto) * 0.5) && x >= atual.fim - alto) {
@@ -76,7 +81,7 @@ export async function abrirPdf(arquivo) {
                 if (linhas.reduce((t, l) => t + l.t.replace(/[^\p{L}]/gu, "").length, 0) < 12) vazias++;
                 paginas.push(linhas);
             }
-            return { texto: juntarPaginas(paginas, de), vazias, lidas: paginas.length };
+            return { texto: semMarca(juntarPaginas(paginas, de)), vazias, lidas: paginas.length };
         },
         fechar: () => void doc.destroy?.(),
     };

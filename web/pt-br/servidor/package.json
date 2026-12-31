@@ -1,0 +1,9 @@
+{
+    "name": "sophos-servidor",
+    "private": true,
+    "type": "module",
+    "license": "AGPL-3.0-or-later",
+    "dependencies": {
+        "@vercel/blob": "3.0.1"
+    }
+}

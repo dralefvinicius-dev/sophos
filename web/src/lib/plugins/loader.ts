@@ -101,9 +101,9 @@ function trackedHooks(disposers: (() => void)[]): typeof hooks {
     for (const [name, hook] of Object.entries(hooks)) {
         out[name] = new Proxy(hook, {
             get(target, prop) {
-                if (prop === "append") {
+                if (prop === "append" || (prop === "prepend" && "prepend" in target)) {
                     return (listener: never) => {
-                        const remove = target.append(listener);
+                        const remove = prop === "prepend" && "prepend" in target ? target.prepend(listener) : target.append(listener);
                         disposers.push(remove);
                         return remove;
                     };

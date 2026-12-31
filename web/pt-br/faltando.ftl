@@ -38,13 +38,13 @@ custom-study-days =
     }
 deck-config-shared-preset = Predefinição
 deck-config-new-gather-priority-tooltip-3 =
-    `Baralho`: pega os cartões de cada sub-baralho em ordem, de cima para baixo. Os cartões de cada
-    sub-baralho vêm em posição crescente. Se o limite diário do baralho escolhido for atingido, a busca
-    pode parar antes de passar por todos os sub-baralhos. É a ordem mais rápida em coleções grandes e
-    permite dar prioridade aos sub-baralhos do topo.
+    `Deck`: pega os cartões de cada subdeck em ordem, de cima para baixo. Os cartões de cada
+    subdeck vêm em posição crescente. Se o limite diário do deck escolhido for atingido, a busca
+    pode parar antes de passar por todos os subdecks. É a ordem mais rápida em coleções grandes e
+    permite dar prioridade aos subdecks do topo.
     
-    `Baralho e depois notas aleatórias`: como `Notas aleatórias`, mas passa pelos sub-baralhos em ordem,
-    como `Baralho`, escolhendo notas ao acaso em cada um e pegando todos os cartões delas.
+    `Deck e depois notas aleatórias`: como `Notas aleatórias`, mas passa pelos subdecks em ordem,
+    como `Deck`, escolhendo notas ao acaso em cada um e pegando todos os cartões delas.
     
     `Posição crescente`: pega os cartões em posição crescente (nº de vencimento), em geral os adicionados
     há mais tempo primeiro.
@@ -63,8 +63,8 @@ deck-config-manual-parameter-edit-warning = Altere os parâmetros só com o bot�
 deck-config-fsrs-confirm-save-and-optimize = Isto salva também as outras mudanças que você fez. Continuar?
 deck-config-fsrs-simulator-radio-efficiency = Eficiência
 deck-config-fsrs-simulator-ratio-tooltip2 = { $time } cartões memorizados por hora
-decks-choose-deck = Escolher baralho
-decks-target-deck-ctrlandd = Baralho de destino (Ctrl+D)
+decks-choose-deck = Escolher deck
+decks-target-deck-ctrlandd = Deck de destino (Ctrl+D)
 editing-tag-count =
     { $count ->
         [one] { $count } etiqueta
@@ -78,8 +78,8 @@ preferences-experimental-features-tab = Experimentos
 qt-misc-downloading-update = Baixando atualização: { $count } MB de { $total } MB
 # Daqui para baixo: textos que já tinham tradução oficial, mas confusa ou com erro.
 browsing-sort-field = Pergunta
-decks-get-shared = Baixar baralhos prontos
-decks-new-deck-name = Nome do baralho
+decks-get-shared = Baixar decks prontos
+decks-new-deck-name = Nome do deck
 help-ok = OK
 statistics-average-over-period = Média contando todos os dias
 statistics-daily-load = Carga por dia
@@ -88,7 +88,7 @@ statistics-no-data = Ainda sem dados
 statistics-range-1-year-history = Último ano
 statistics-range-all-history = Desde o começo
 statistics-range-collection = Todos os cartões
-statistics-range-deck = Só este baralho
+statistics-range-deck = Só este deck
 statistics-today-no-cards = Você ainda não estudou hoje.
 statistics-today-no-mature-cards = Nenhum cartão maduro hoje (os que já voltam depois de 21 dias).
 statistics-today-again-count = Erros:

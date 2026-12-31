@@ -126,6 +126,22 @@ describe("perguntas dos jogos", () => {
         const b = q.preparar([...baralho, { cid: "a", nid: "a", materia: "Civil", visto: false, pergunta: "O que é a continuidade administrativa?", resposta: "O dever de não parar." }, { cid: "b", nid: "b", materia: "Civil", visto: false, pergunta: "O que implica esse princípio?", resposta: "A continuidade administrativa impede a greve total." }]);
         expect(q.erradas(b.lista.find((c: { cid: string }) => c.cid === "a"), b, 12).some((x: { t: string }) => /continuidade/.test(x.t))).toBe(false);
     });
+    test("numa matéria grande, a errada é do mesmo assunto; sem nenhuma, o cartão só entra como certo", () => {
+        const flores = ["rosa", "lirio", "cravo", "dalia", "violeta", "azaleia", "hortensia"], usos = ["vaso", "jardim", "estufa", "varanda", "canteiro", "sacada", "horta", "quintal", "terraco", "muro"];
+        const flor = Array.from({ length: 70 }, (_, i) => ({ cid: `f${i}`, nid: `f${i}`, materia: "Civil", visto: false, pergunta: `Como cresce ${flores[i % 7]} em ${usos[i % 10]}?`, resposta: `Com ${["adubo", "agua", "sombra", "sol"][i % 4]} e ${["poda", "calcario", "areia", "turfa", "palha"][i % 5]} ${i}y.` }));
+        const so = { cid: "s", nid: "s", materia: "Civil", visto: false, pergunta: "Quem nomeia o curador do ausente?", resposta: "O juiz." }, b = q.preparar([...flor, so]), c = b.lista.find((x: { cid: string }) => x.cid === "s");
+        expect(q.erradas(c, b, 3)).toHaveLength(0);
+        expect(q.questaoDeOpcoes(c, b)).toBeNull();
+        expect(q.montarQuestoes([c], b, { quantas: 1, formato: "julgar" })).toMatchObject([{ vale: true }]);
+    });
+    test("a errada não vem de outro cartão sobre o mesmo termo", () => {
+        const b = q.preparar([...baralho, { cid: "a", nid: "a", materia: "Civil", visto: false, pergunta: "Qual a relevância da impessoalidade?", resposta: "Garantir atos voltados ao interesse público." }, { cid: "b", nid: "b", materia: "Civil", visto: false, pergunta: "Quais os sentidos da impessoalidade?", resposta: "Isonomia e vedação à promoção pessoal." }]);
+        expect(q.erradas(b.lista.find((c: { cid: string }) => c.cid === "a"), b, 12).some((x: { t: string }) => /Isonomia/.test(x.t))).toBe(false);
+    });
+    test("quando a certa repete a pergunta, alguma errada também repete", () => {
+        const b = q.preparar([...baralho, { cid: "a", nid: "a", materia: "Civil", visto: false, pergunta: "O que o contrato de depósito exige do depositário?", resposta: "Guardar a coisa do contrato com zelo." }, { cid: "b", nid: "b", materia: "Civil", visto: false, pergunta: "O que marca a fiança?", resposta: "Ser um contrato acessório e gratuito." }]);
+        expect(q.erradas(b.lista.find((c: { cid: string }) => c.cid === "a"), b, 3).some((x: { t: string }) => /contrato/.test(x.t))).toBe(true);
+    });
     test("na lacuna, a resposta completa é a frase inteira", () => {
         const b = q.preparar([...baralho, { cid: "l", nid: "l", materia: "Civil", visto: true, pergunta: "A posse de boa-fé gera direito aos […].", resposta: "frutos percebidos", inteiro: "A posse de boa-fé gera direito aos frutos percebidos." }]);
         expect(q.questaoDeOpcoes(b.lista.find((c: { cid: string }) => c.cid === "l"), b)).toMatchObject({ porque: { t: "A posse de boa-fé gera direito aos frutos percebidos." } });
@@ -149,4 +165,18 @@ describe("perguntas dos jogos", () => {
         expect(pares).toHaveLength(6);
         expect(new Set(pares.map((p: { b: { t: string } }) => p.b.t)).size).toBe(6);
     });
+});
+
+test("matéria em que os cartões não têm palavras em comum também rende questões", () => {
+    const silabas = ["ba", "co", "di", "fu", "ge", "li", "mo", "nu", "pa", "re", "si", "to"], nome = (i, k) => [0, 1, 2].map((j) => silabas[(i * (j + 3) + k + Math.floor(i / 12 ** j)) % 12]).join("") + "x".repeat(i % 3);
+    const moldes = {
+        sumulas: (i) => [`Súmula ${i + 10} do TST`, `Trata de ${nome(i, 1)} e ${nome(i, 5)}.`],
+        vocabulario: (i) => [nome(i, 2), nome(i, 7)],
+        frase: (i) => [`Como se diz ${nome(i, 3)} em inglês?`, nome(i, 9)],
+    };
+    for (const [quem, molde] of Object.entries(moldes)) {
+        const cartoes = Array.from({ length: 200 }, (_, i) => ({ cid: String(i), nid: String(i), materia: "m", topicos: [], visto: false, pergunta: molde(i)[0], resposta: molde(i)[1] }));
+        const base1 = q.preparar(cartoes);
+        for (const formato of ["opcoes", "julgar"]) expect([quem, formato, q.montarQuestoes(base1.lista, base1, { quantas: 20, formato }).length]).toEqual([quem, formato, 20]);
+    }
 });

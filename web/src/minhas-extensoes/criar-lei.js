@@ -5,6 +5,8 @@
  * Só texto: nada aqui lê a coleção nem mexe na tela. O que o Planalto mostra riscado fica de
  * fora e é contado; o que aparece duas vezes sem o risco vira pergunta para a pessoa.
  */
+import { semMarca } from "./criar-pessoal.js";
+
 const ENTIDADES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", ordm: "º", ordf: "ª", deg: "°", sect: "§", ndash: "–", mdash: "—", hellip: "…", laquo: "«", raquo: "»", ldquo: "“", rdquo: "”", lsquo: "‘", rsquo: "’", ccedil: "ç", Ccedil: "Ç", middot: "·", bull: "•", shy: "", para: "¶", frac12: "½", frac14: "¼" };
 const ACENTOS = { acute: "\u0301", grave: "\u0300", circ: "\u0302", tilde: "\u0303", uml: "\u0308" };
 const desfazer = (t) => t.replace(/&(#x?[\da-f]+|[a-z]+\d*);?/gi, (tudo, e) => {
@@ -97,13 +99,13 @@ export function limparHtml(html) {
         if (revogada) { revogados++; continue; }
         if (texto) saida.push(texto);
     }
-    return { texto: saida.join("\n"), revogados, comRisco };
+    return { texto: semMarca(saida.join("\n")), revogados, comRisco };
 }
 /** O mesmo para texto sem formatação. */
 export function limparTexto(texto) {
     let revogados = 0;
     const saida = [];
-    for (const l of juntarLinhas(texto)) {
+    for (const l of juntarLinhas(semMarca(texto))) {
         const r = limparLinha(l);
         if (r.revogada) revogados++;
         else if (r.texto) saida.push(r.texto);

@@ -54,7 +54,7 @@ export function abrirEditor({ folha, cartao, materia, salvo = false, noAnki, aoP
         ];
     }
     function pronto() {
-        const x = conferir({ ...c, texto: c.texto?.trim(), frente: c.frente?.trim(), verso: c.verso?.trim(), nota: undefined, igual: undefined, volta: undefined, comentario: c.comentario?.trim() || undefined, cada: c.cada && partesEscondidas(c.some ?? []) > 1 ? true : undefined });
+        const x = conferir({ ...c, texto: c.texto?.trim(), frente: c.frente?.trim(), verso: c.verso?.trim(), nota: undefined, cuidado: undefined, igual: undefined, talvez: undefined, volta: undefined, comentario: c.comentario?.trim() || undefined, cada: c.cada && partesEscondidas(c.some ?? []) > 1 ? true : undefined });
         if (x.aviso === "vazio") {
             aviso = c.tipo === "lacuna" ? (x.texto ? "Toque em pelo menos uma palavra para esconder." : "Escreva o texto do cartão.") : c.tipo === "julgar" ? "Escreva a afirmação." : "Escreva a pergunta e a resposta.";
             return desenhar();

@@ -48,6 +48,13 @@ export const minhasExtensoes: MinhaExtensao[] = [
         load: () => import("./criar.js"),
     },
     {
+        id: "baralhos-em-grupo",
+        name: "Decks em grupo",
+        description: "Publica um deck num link e assina os de outras pessoas, com as correções e sem mexer nas suas datas. Também tira programas dos cartões assinados. Desligar mantém os cartões.",
+        jaLigada: true,
+        load: () => import("./grupo.js"),
+    },
+    {
         id: "toque-duplo",
         name: "Toque duplo",
         description: "Ignora o segundo toque apressado no estudo, para não responder um cartão sem ver a resposta.",

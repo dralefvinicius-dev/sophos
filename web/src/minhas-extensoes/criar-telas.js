@@ -7,61 +7,27 @@
  */
 import { pickFiles } from "$web/app/files";
 
-import { botao, cartoes, criarFolha, h, n, plural, semAtalhos } from "./comum.js";
+import { botao, cartoes, criarFolha, criarPaginas, dias, h, n, novosPorDia, plural } from "./comum.js";
 import { abrirEditor, caixa, campo, chave, NOMES } from "./criar-editor.js";
 import { apelido, dataFalada } from "./criar-guarda.js";
 import { lerResposta, montarPedido } from "./criar-ia.js";
 import { criarTelaDeImagem } from "./criar-imagem.js";
+import { antesDe88, materiaPelaLei } from "./criar-leis.js";
 import { escolherVersoes, limparHtml, limparTexto, nomeDaLei, separar } from "./criar-lei.js";
 import { abrirPdf, ErroDePdf } from "./criar-pdf.js";
-import { assunto, conferir, dividir, escondido, pedacos, quantos, sugerirDaLei, sugerirDoTexto } from "./criar-sugestoes.js";
+import { semMarca } from "./criar-pessoal.js";
+import { assunto, conferir, dividir, escondido, pedacos, quantos, semCartao, sugerirDaLei, sugerirDoTexto } from "./criar-sugestoes.js";
 import { icone } from "./modo-simples-estilo.js";
 import { normal, palavras } from "./treino-perguntas.js";
 
 const quieto = { alertOnError: false };
-const PEDACO = 60, PAGINAS_DE_UMA_VEZ = 40, MAXIMO_DE_PAGINAS = 120, BLOCO = 3000;
+const PEDACO = 60, PAGINAS_DE_UMA_VEZ = 40, MAXIMO_DE_PAGINAS = 120, BLOCO = 3000, LISTA_GRANDE = 40;
 const hojeISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-const semFormato = (nome) => nome.replace(/\.pdf$/i, "");
+const semFormato = (nome) => semMarca(nome.replace(/\.pdf$/i, ""));
 
 export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou, estudar }) {
     const folha = criarFolha(telaMudou, "cr-folha");
-    let tela = null, pilha = [];
-
-    // --- a tela inteira, com botão de voltar
-    function mostrar() {
-        const pagina = pilha.at(-1);
-        if (!pagina) return fechar();
-        if (!tela) {
-            tela = h("dialog", { class: "pe cr-tela", onkeydown: semAtalhos, oncancel: (e) => { e.preventDefault(); voltar(); }, onclose: () => { tela?.remove(); tela = null; } });
-            document.body.append(tela);
-            tela.showModal();
-        }
-        const { corpo, pe } = pagina.montar();
-        tela.setAttribute("aria-label", pagina.titulo);
-        tela.replaceChildren(h("header", { class: "cr-cab" }, h("button", { type: "button", class: "cr-rd", "aria-label": "Voltar", onclick: voltar }, icone("volta")), h("h1", { tabindex: "-1" }, pagina.titulo)), ...corpo.flat(3).filter(Boolean), ...(pe ? [h("div", { class: "cr-pe" }, pe)] : []));
-        tela.scrollTop = pagina.rolagem ?? 0;
-        telaMudou();
-    }
-    function ir(pagina, { trocar = false } = {}) {
-        if (tela && pilha.length) pilha.at(-1).rolagem = tela.scrollTop;
-        if (trocar) pilha.pop();
-        pilha.push(pagina);
-        mostrar();
-        tela?.querySelector("h1")?.focus({ preventScroll: true });
-    }
-    function voltar() {
-        pilha.pop()?.aoSair?.();
-        if (pilha.length) mostrar();
-        else fechar();
-    }
-    function fechar() {
-        const estava = !!tela;
-        while (pilha.length) pilha.pop().aoSair?.();
-        folha.fechar();
-        if (tela) { telaMudou(); tela.close(); }
-        if (estava) mudou();
-    }
-    const refazer = (pagina) => { if (pilha.at(-1) === pagina && tela) { pagina.rolagem = tela.scrollTop; mostrar(); } };
+    const paginas = criarPaginas({ telaMudou, icone, classe: "cr-tela", aoFechar: (estava) => { folha.fechar(); if (estava) mudou(); } }), { ir, voltar, fechar, refazer } = paginas;
     const avisar = (titulo, texto, ...botoes) => folha.abrir(titulo, h("p", { class: "pe-s cr-diz" }, texto), h("div", { class: "pe-pilha" }, botoes.length ? botoes : botao("Entendi", folha.fechar)));
 
     async function materias() {
@@ -70,6 +36,20 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
         return saida;
     }
     const paraEscolher = (lista) => { const ultima = ler().materia; return lista.find((m) => m.did === ultima)?.did ?? lista.find((m) => m.did !== "1")?.did ?? lista[0]?.did ?? "1"; };
+    /** A matéria que combina com a lei: onde ela já tem cartões, a que o nome dela indica ou a última usada. */
+    async function materiaCerta(lista, nome) {
+        const usada = nome.trim() ? await guarda.materiaUsada(nome).catch(() => null) : null;
+        return lista.find((m) => m.did === usada)?.did ?? materiaPelaLei(nome, lista) ?? paraEscolher(lista);
+    }
+    /** Acompanha o nome da lei enquanto a pessoa não escolher a matéria com o dedo. */
+    async function acertarMateria(lista, e) {
+        if (e.escolheu) return;
+        const nome = e.nome, did = await materiaCerta(lista, nome);
+        if (e.escolheu || e.nome !== nome) return;
+        e.did = did;
+        const s = paginas.tela()?.querySelector('select[aria-label="Matéria"]');
+        if (s) s.value = did;
+    }
     const linhaDaMateria = (lista, atual, aoMudar) => {
         const s = h("select", { "aria-label": "Matéria", onchange: () => { guardar({ materia: s.value }); aoMudar(s.value); } }, lista.map((m) => h("option", { value: m.did }, m.nome)));
         s.value = atual;
@@ -96,7 +76,7 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
 
     // --- colar
     async function colar({ texto = "", nome = "", avisos = [], arquivo = null } = {}) {
-        const lista = await materias(), e = { texto, nome, avisos, did: paraEscolher(lista), revogados: 0, quer: { prazos: true, excecoes: true, julgar: true, definicoes: true, ...ler().quer }, falta: "", procurando: false, dica: "" };
+        const lista = await materias(), e = { texto, nome, avisos, did: await materiaCerta(lista, nome), escolheu: false, revogados: 0, quer: { prazos: true, excecoes: true, julgar: true, definicoes: true, ...ler().quer }, falta: "", procurando: false, dica: "" };
         const usadas = await guarda.leisUsadas().catch(() => []);
         const pagina = { titulo: arquivo ? "Texto do PDF" : "Colar lei ou texto", montar };
         /** Recebe o que foi colado. Com a formatação do site, o que está riscado fica de fora. */
@@ -106,6 +86,7 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
             e.texto = `${e.texto.slice(0, a)}${a && !/\n$/.test(e.texto.slice(0, a)) ? "\n" : ""}${novo}${e.texto.slice(b)}`;
             e.revogados += r.revogados;
             e.nome ||= nomeDaLei(comFormato ? novo : simples ?? "");
+            void acertarMateria(lista, e);
             e.dica = !r.comRisco && !r.revogados && /\((?:Reda[çc][ãa]o dada|Inclu[íi]d|Acrescid)/i.test(simples ?? "") && !comFormato ? "O texto veio sem a formatação do site. Se houver trecho riscado no Planalto, confira: ele pode ter vindo junto." : "";
             refazer(pagina);
         }
@@ -116,7 +97,7 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
                 if (html || simples) return receber({ html, simples });
                 avisar("Nada para colar", "Copie o texto da lei no Safari e volte aqui.");
             } catch {
-                tela?.querySelector("textarea")?.focus();
+                paginas.tela()?.querySelector("textarea")?.focus();
                 e.dica = "Toque e segure na caixa de texto e escolha Colar.";
                 refazer(pagina);
             }
@@ -132,43 +113,45 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
             const acoes = () => [e.texto.trim() ? h("button", { type: "button", class: "ms-link", onclick: () => { Object.assign(e, { texto: "", revogados: 0, dica: "", avisos: [], falta: "" }); refazer(pagina); } }, "Limpar") : !arquivo && navigator.clipboard?.read && botao("Colar", () => void doIphone(), "q ms-menor")].filter(Boolean);
             const acao = h("div", { class: "cr-acao" }, acoes()), achar = botao(e.procurando ? "Procurando..." : "Achar os cartões", () => void procurar());
             achar.disabled = e.procurando || !e.texto.trim();
-            const lei = campo({ placeholder: "Ex.: Lei 8.112", "aria-label": "Lei ou fonte", list: "cr-leis", oninput: () => { e.nome = lei.value; if (e.falta && e.nome.trim()) { e.falta = ""; tela?.querySelector(".cr-falta")?.classList.remove("cr-falta"); tela?.querySelector(".cr-erro")?.remove(); } } }, e.nome), aviso = (...x) => h("div", { class: "pe-aviso cr-aviso" }, icone("alerta"), h("span", null, x));
+            const lei = campo({ placeholder: "Ex.: Lei 8.112", "aria-label": "Lei ou fonte", list: "cr-leis", oninput: () => { e.nome = lei.value; void acertarMateria(lista, e); if (e.falta && e.nome.trim()) { e.falta = ""; paginas.tela()?.querySelector(".cr-falta")?.classList.remove("cr-falta"); paginas.tela()?.querySelector(".cr-erro")?.remove(); } } }, e.nome), aviso = (...x) => h("div", { class: "pe-aviso cr-aviso" }, icone("alerta"), h("span", null, x));
             const quer = (id, t, nota) => chave(t, nota, e.quer[id], (v) => { e.quer[id] = v; guardar({ quer: e.quer }); });
             return { corpo: [
                 area, acao,
                 e.revogados > 0 && aviso(h("b", null, `${plural(e.revogados, "trecho revogado ficou", "trechos revogados ficaram")} de fora.`), " No site do Planalto eles vêm riscados, junto com o texto que vale."),
                 e.dica && aviso(e.dica), e.avisos.map((x) => aviso(x)),
-                h("div", { class: `pe-ls cr-junto ${e.falta ? "cr-falta" : ""}` }, h("label", { class: "pe-rw" }, h("span", null, "Lei ou fonte"), lei, h("datalist", { id: "cr-leis" }, usadas.map((x) => h("option", { value: x })))), linhaDaMateria(lista, e.did, (v) => { e.did = v; })),
+                h("div", { class: `pe-ls cr-junto ${e.falta ? "cr-falta" : ""}` }, h("label", { class: "pe-rw" }, h("span", null, "Lei ou fonte"), lei, h("datalist", { id: "cr-leis" }, usadas.map((x) => h("option", { value: x })))), linhaDaMateria(lista, e.did, (v) => { e.did = v; e.escolheu = true; })),
                 e.falta && h("p", { class: "pe-ft cr-erro", role: "alert" }, e.falta),
                 h("div", { class: "pe-hd" }, "O que procurar"),
                 h("div", { class: "pe-ls" }, quer("prazos", "Prazos e números"), quer("excecoes", "Exceções", "salvo, exceto, vedado, poderá"), quer("definicoes", "Conceitos e listas", "o que é, são requisitos"), quer("julgar", "Certo ou errado")),
             ], pe: achar };
         }
-        async function procurar(escolhas) {
+        async function procurar(escolhas, mesmoAssim = false) {
             if (e.procurando) return;
             const limpo = limparTexto(e.texto), lei = separar(limpo.texto), nomeLei = e.nome.trim();
             if (lei.ehLei && !nomeLei) {
                 e.falta = "Escreva o nome da lei. Ele aparece na fonte de cada cartão.";
                 refazer(pagina);
-                tela?.querySelector(".cr-falta .cr-in")?.focus();
+                paginas.tela()?.querySelector(".cr-falta .cr-in")?.focus();
                 return;
             }
             e.falta = "";
+            if (!lei.ehLei && !mesmoAssim) return avisar("Isto não parece lei", "A busca automática foi feita para lei. Em aula e resumo ela erra mais, porque não separa a regra do exemplo. A IA lê o texto todo e faz cartões melhores.", botao("Usar a ajuda da IA", () => { folha.fechar(); void comIA({ texto: limpo.texto, nome: nomeLei }); }), botao("Procurar assim mesmo", () => { folha.fechar(); void procurar(undefined, true); }, "q"));
             if (lei.repetidos.length && !escolhas) return qualVale(lei, (x) => void procurar(x));
             e.procurando = true;
             refazer(pagina);
             try {
                 if (escolhas) escolherVersoes(lei, escolhas);
+                await acertarMateria(lista, e);
                 await new Promise((r) => setTimeout(r)); // a tela mostra "Procurando..." antes da conta
-                const r = montarRascunho({ lei, nome: nomeLei || `Texto de ${dataFalada(hojeISO())}`, did: e.did, quer: e.quer, arquivo });
+                const r = montarRascunho({ lei, nome: nomeLei || `Texto de ${dataFalada(hojeISO())}`, did: e.did, quer: e.quer, arquivo, cabeca: limpo.texto.slice(0, 3000) });
                 e.procurando = false;
                 if (!r.cartoes.length) {
                     refazer(pagina);
-                    return avisar("Não achei o que sugerir", "Este texto não traz prazo, número, exceção nem conceito que o app reconheça. A IA costuma ir melhor com doutrina e resumo.", botao("Usar a ajuda da IA", () => { folha.fechar(); void comIA({ texto: e.texto, nome: nomeLei }); }), botao("Voltar", folha.fechar, "q"));
+                    return avisar("Não achei o que sugerir", "Este texto não traz prazo, número, exceção nem conceito que o app reconheça. A IA costuma ir melhor nestes casos.", botao("Usar a ajuda da IA", () => { folha.fechar(); void comIA({ texto: e.texto, nome: nomeLei }); }), botao("Voltar", folha.fechar, "q"));
                 }
                 await marcarRepetidos(r);
                 await guarda.guardarRascunho(r);
-                pilha.pop();
+                paginas.tirar();
                 await revisar(r);
             } catch (erro) {
                 e.procurando = false;
@@ -184,7 +167,7 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
     function qualVale(lei, seguir) {
         const escolhas = {}, pagina = { titulo: "Qual vale?", montar }, ops = (d) => [...new Map(d.versoes.map((v, i) => [v.replace(/\s+/g, " ").trim(), i])).entries()];
         function montar() {
-            const faltam = lei.repetidos.filter((d) => escolhas[d.chave] === undefined).length, b = botao(faltam ? `${faltam === 1 ? "Falta" : "Faltam"} ${n(faltam)}` : "Continuar", () => { pilha.pop(); seguir(escolhas); });
+            const faltam = lei.repetidos.filter((d) => escolhas[d.chave] === undefined).length, b = botao(faltam ? `${faltam === 1 ? "Falta" : "Faltam"} ${n(faltam)}` : "Continuar", () => { paginas.tirar(); seguir(escolhas); });
             b.disabled = faltam > 0;
             return { corpo: [
                 h("p", { class: "pe-s cr-sub" }, lei.repetidos.length === 1 ? "Este trecho aparece mais de uma vez. O Planalto risca o texto antigo, e o risco se perdeu na cópia." : `Estes ${n(lei.repetidos.length)} trechos aparecem mais de uma vez. O Planalto risca o texto antigo, e o risco se perdeu na cópia.`),
@@ -215,11 +198,11 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
         });
         return { artigos, de };
     }
-    function montarRascunho({ lei, nome, did, quer, arquivo }) {
+    function montarRascunho({ lei, nome, did, quer, arquivo, cabeca }) {
         const comum = { id: `${Date.now()}`, criado: Date.now(), did, nome, consulta: hojeISO() };
         if (lei.ehLei) {
-            const nums = lei.artigos.map((a) => a.rotulo.replace(/^art\. /, "")), artigos = artigosDaLei(lei, nome);
-            return { ...comum, titulo: `${nome}, ${nums.length === 1 ? `art. ${nums[0]}` : `arts. ${nums[0]} a ${nums.at(-1)}`}`, artigos, cartoes: sugerirDaLei(lei, nome, quer).map((c) => ({ ...c, chave: `${apelido(nome)}/art-${c.art}` })) };
+            const nums = lei.artigos.map((a) => a.rotulo.replace(/^art\. /, "")), artigos = artigosDaLei(lei, nome), sugeridos = sugerirDaLei(lei, nome, quer);
+            return { ...comum, antiga: antesDe88(nome, cabeca.split(/\n\s*art(?:igo|\.)?\s*1\b/i)[0]), sem: semCartao(lei, sugeridos, nome), titulo: `${nome}, ${nums.length === 1 ? `art. ${nums[0]}` : `arts. ${nums[0]} a ${nums.at(-1)}`}`, artigos, cartoes: sugeridos.map((c) => ({ ...c, chave: `${apelido(nome)}/art-${c.art}` })) };
         }
         const { artigos, de } = artigosDoTexto(lei.soltas, nome);
         return { ...comum, titulo: nome, artigos, cartoes: sugerirDoTexto(lei.soltas, (p) => (p ? `${nome}, página ${p}` : nome), quer).map((c) => ({ ...c, chave: de[Number(c.disp.slice(1))] })), arquivo };
@@ -228,9 +211,11 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
     async function marcarRepetidos(r) {
         const igual = await guarda.indice(), vistos = new Set();
         r.cartoes = r.cartoes.filter((c) => { const k = `${c.tipo}|${normal(assunto(c))}|${c.tipo === "lacuna" ? normal(escondido(c)) : ""}`, novo = !vistos.has(k); vistos.add(k); return novo; }).map((c, i) => {
-            const nota = c.aviso === "vazio" ? null : igual(c);
-            return { ...c, k: c.k ?? `${r.id}-${i}`, ...(nota ? { igual: nota.nid, sim: false } : {}) };
+            const nota = c.aviso === "vazio" ? null : igual(c), parecida = nota || c.aviso === "vazio" ? null : igual.talvez(c, r.semLei ? c.fonte ?? "" : r.nome);
+            return { ...c, k: c.k ?? `${r.id}-${i}`, ...(nota ? { igual: nota.nid, sim: false } : parecida ? { talvez: parecida.nid, sim: false } : {}) };
         });
+        // lista grande começa vazia: salvar mil cartões não pode ser um toque só
+        if (r.cartoes.reduce((t, c) => t + (c.sim ? quantos(c) : 0), 0) > LISTA_GRANDE) for (const c of r.cartoes) c.sim = false;
     }
 
     // --- revisar
@@ -249,37 +234,49 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
         const editar = (c) => abrirEditor({ folha, cartao: c, materia: nomeDaMateria(), aoPronto: (x) => { folha.fechar(); trocar(c, x); }, aoDescartar: () => { folha.fechar(); trocar(c); if (!r.cartoes.length) void acabar(); } });
 
         function linha(c) {
-            const [selo, acao, fazer] = c.igual ? ["Você já tem", "Ver", () => void verIgual(c)] : c.aviso === "longo" ? ["Longo demais", "Dividir", () => verDivisao(c)] : c.aviso === "nota" ? ["Confira", "Conferir", () => editar(c)] : c.aviso === "vazio" ? ["Falta completar", "Completar", () => editar(c)] : [NOMES[c.tipo], "Editar", () => editar(c)];
+            const [selo, acao, fazer] = c.igual ? ["Você já tem", "Ver", () => void verIgual(c)] : c.talvez ? ["Você talvez já tenha", "Ver", () => void verIgual(c)] : c.aviso === "longo" ? ["Longo demais", "Dividir", () => verDivisao(c)] : c.aviso === "nota" ? ["Confira", "Conferir", () => editar(c)] : c.aviso === "vazio" ? ["Falta completar", "Completar", () => editar(c)] : [NOMES[c.tipo], "Editar", () => editar(c)];
             const marcar = h("button", { type: "button", role: "checkbox", class: "cr-ck", "aria-checked": String(!!c.sim), onclick: () => {
                 if (c.aviso === "vazio") return editar(c);
                 c.sim = !c.sim;
                 marcar.setAttribute("aria-checked", String(c.sim));
                 gravar();
                 contar();
-            } }, h("span", { class: "pe-ck", "aria-hidden": "true" }, "✓"), h("span", { class: "pe-g" }, h("span", { class: `cr-selo ${c.aviso === "longo" || c.aviso === "vazio" ? "mal" : c.aviso === "nota" ? "am" : ""}` }, quantos(c) > 1 ? `${selo}, ${cartoes(quantos(c))}` : selo), h("span", { class: "cr-txt" }, comRealce(c)), h("small", null, [ondeFica(c), c.tipo === "julgar" && c.comentario, c.nota && `A lei traz a nota "${c.nota}"`].filter(Boolean).join(". "))));
+            } }, h("span", { class: "pe-ck", "aria-hidden": "true" }, "✓"), h("span", { class: "pe-g" }, h("span", { class: `cr-selo ${c.aviso === "longo" || c.aviso === "vazio" ? "mal" : c.aviso === "nota" || (c.talvez && !c.aviso) ? "am" : ""}` }, quantos(c) > 1 && !c.igual && !c.talvez ? `${selo}, ${cartoes(quantos(c))}` : selo), quantos(c) > 1 && (c.igual || c.talvez) && h("span", { class: "cr-selo" }, `São ${cartoes(quantos(c))}`), h("span", { class: "cr-txt" }, comRealce(c)), h("small", null, [ondeFica(c), c.tipo === "julgar" && c.comentario, c.nota && `A lei traz a nota "${c.nota}"`, c.cuidado].filter(Boolean).join(". "))));
             return h("div", { class: "cr-rv" }, marcar, h("button", { type: "button", class: "cr-ed", "aria-label": `${acao}: ${assunto(c).slice(0, 60)}`, onclick: fazer }, acao));
         }
         let salvar = null, todos = null;
+        const livre = (c) => !c.aviso && !c.igual && !c.talvez;
+        const aviso = (...x) => h("div", { class: "pe-aviso cr-aviso" }, icone("alerta"), h("span", null, x)), verMais = (texto, onclick) => h("button", { type: "button", class: "ms-link cr-inline", onclick }, texto);
+        /** Os artigos que não viraram cartão: a pessoa vê quais são e pode levar o texto deles para a IA. */
+        function verFaltas() {
+            // o número do artigo já está no título da linha
+            const mostra = r.sem.slice(0, PEDACO).map((x) => ({ ...x, texto: x.texto.replace(/^(?:Art\. ?\S+|§ ?\S+|Parágrafo único\.?|[IVXLC]+(?:-[A-Z])? ?[–-]|[a-z]\))\s+(?:[–-]\s+)?/i, "") }));
+            folha.abrir("Sem cartão", h("p", { class: "pe-s cr-diz" }, "O app não achou aqui prazo, exceção, conceito nem lista curta. Pode haver regra importante: leia ou peça ajuda à IA."), h("div", { class: "pe-ls" }, mostra.map((x) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, `${x.rotulo[0].toUpperCase()}${x.rotulo.slice(1)}${x.partes.length ? `, ${x.partes.slice(0, 6).join("; ")}${x.partes.length > 6 ? "..." : ""}` : ""}`, h("small", null, x.texto.length > 90 ? `${x.texto.slice(0, 90).replace(/\s+\S*$/, "")}...` : x.texto))))),
+                r.sem.length > mostra.length && h("p", { class: "pe-ft" }, `E mais ${n(r.sem.length - mostra.length)}.`),
+                h("div", { class: "pe-pilha" }, botao("Entendi", folha.fechar), botao("Usar a ajuda da IA", () => { folha.fechar(); void comIA({ texto: r.sem.map((x) => x.texto).join("\n\n"), nome: r.nome }); }, "q")));
+        }
         function contar() {
             const q = soma();
             salvar.textContent = salvando ? "Salvando..." : q ? `Salvar ${cartoes(q)}` : "Marque pelo menos um";
             salvar.disabled = salvando || !q;
             if (todos) {
-                todos.textContent = r.cartoes.some((c) => !c.sim && !c.aviso && !c.igual) ? "Marcar todos" : "Desmarcar todos";
-                todos.hidden = !r.cartoes.some((c) => c.sim || (!c.aviso && !c.igual)); // só repetidos: não há o que marcar de uma vez
+                todos.textContent = r.cartoes.some((c) => !c.sim && livre(c)) ? "Marcar todos" : "Desmarcar todos";
+                todos.hidden = !r.cartoes.some((c) => c.sim || livre(c)); // só repetidos: não há o que marcar de uma vez
             }
         }
         function montar() {
             const total = r.cartoes.reduce((t, c) => t + quantos(c), 0);
             pagina.titulo = `Achei ${cartoes(total)}`;
             salvar = botao("", () => void guardarMarcados());
-            todos = r.cartoes.length > 5 && h("button", { type: "button", class: "ms-link cr-todos", onclick: () => { const marca = r.cartoes.some((c) => !c.sim && !c.aviso && !c.igual); for (const c of r.cartoes) if (!c.aviso && !c.igual) c.sim = marca; else if (!marca) c.sim = false; gravar(); refazer(pagina); } });
+            todos = r.cartoes.length > 5 && h("button", { type: "button", class: "ms-link cr-todos", onclick: () => { const marca = r.cartoes.some((c) => !c.sim && livre(c)); for (const c of r.cartoes) if (livre(c)) c.sim = marca; else if (!marca) c.sim = false; gravar(); refazer(pagina); } });
             contar();
             const perdidas = r.perdidas?.length ? h("div", { class: "pe-aviso cr-aviso" }, icone("alerta"), h("span", null, h("b", null, `${plural(r.perdidas.length, "linha não virou", "linhas não viraram")} cartão.`), " ", h("button", { type: "button", class: "ms-link cr-inline", onclick: () => folha.abrir("Não viraram cartão", h("p", { class: "pe-s cr-diz" }, "Estas linhas da resposta não estavam no formato pedido."), h("div", { class: "pe-ls" }, r.perdidas.map((x) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, x)))), h("div", { class: "pe-pilha" }, botao("Entendi", folha.fechar))) }, "Ver"))) : null;
             return { corpo: [
                 h("div", { class: "cr-sub cr-linha" }, h("p", { class: "pe-s" }, "Marque os que você quer guardar."), todos),
+                r.antiga && aviso(h("b", null, r.antiga.ano ? `Esta lei é de ${r.antiga.ano}.` : "Esta lei é anterior a 1988."), " Confira se a Constituição de 1988 recepcionou cada regra antes de guardar."),
+                r.sem?.length > 0 && aviso(h("b", null, `${plural(r.sem.length, "artigo ficou", "artigos ficaram")} sem cartão, no todo ou em parte.`), " ", verMais("Ver quais", verFaltas)),
                 r.aviso && h("div", { class: "pe-aviso cr-aviso" }, icone("alerta"), h("span", null, h("b", null, "Aviso da IA: "), r.aviso)), perdidas,
-                h("div", { class: "pe-ls cr-lista" }, r.cartoes.slice(0, mostrados).map(linha)),
+                h("div", { class: `pe-ls cr-lista ${total > LISTA_GRANDE ? "cr-grande" : ""}` }, r.cartoes.slice(0, mostrados).map(linha)),
                 r.cartoes.length > mostrados && h("div", { class: "pe-pilha" }, botao(`Mostrar mais ${n(Math.min(PEDACO, r.cartoes.length - mostrados))}`, () => { mostrados += PEDACO; refazer(pagina); }, "q")),
                 h("div", { class: "pe-ls cr-junto" }, linhaDaMateria(lista, r.did, (v) => { r.did = v; gravar(); })),
                 Object.keys(r.artigos ?? {}).length > 0 && h("p", { class: "pe-ft" }, r.cartoes.some((c) => /art-/.test(c.chave ?? "")) ? "O artigo fica guardado junto com cada cartão." : "O trecho fica guardado junto com cada cartão."),
@@ -287,9 +284,9 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
             ], pe: salvar };
         }
         async function verIgual(c) {
-            const x = await guarda.verNota(c.igual).catch(() => null);
-            folha.abrir("Você já tem este", h("p", { class: "pe-s cr-diz" }, x ? `Ele está em ${x.baralho}. Por isso veio desmarcado.` : "Por isso veio desmarcado."), x && h("div", { class: "pe-cd" }, h("p", { class: "cr-forte" }, x.frente), x.verso && h("p", { class: "pe-s" }, x.verso)),
-                h("div", { class: "pe-pilha" }, botao("Entendi", folha.fechar), botao("Guardar mesmo assim", () => { folha.fechar(); trocar(c, conferir({ ...c, igual: undefined })); }, "q")));
+            const x = await guarda.verNota(c.igual ?? c.talvez).catch(() => null);
+            folha.abrir(c.igual ? "Você já tem este" : "Você talvez já tenha", h("p", { class: "pe-s cr-diz" }, c.igual ? (x ? `Ele está em ${x.baralho}. Por isso veio desmarcado.` : "Por isso veio desmarcado.") : `Este cartão${x ? `, que está em ${x.baralho},` : ""} parece perguntar a mesma coisa com outras palavras. Compare antes de guardar.`), x && h("div", { class: "pe-cd" }, h("p", { class: "cr-forte" }, x.frente), x.verso && h("p", { class: "pe-s" }, x.verso)),
+                h("div", { class: "pe-pilha" }, botao("Entendi", folha.fechar), botao("Guardar mesmo assim", () => { folha.fechar(); trocar(c, conferir({ ...c, igual: undefined, talvez: undefined })); }, "q")));
         }
         function verDivisao(c) {
             const partes = dividir(c);
@@ -304,9 +301,16 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
             await guarda.apagarRascunho(r.id);
             fechar();
         }
-        async function guardarMarcados() {
-            const vao = r.cartoes.filter((c) => c.sim && c.aviso !== "vazio");
+        /** Muitos de uma vez: antes de salvar, mostra o tamanho disso em dias de estudo. */
+        async function confirmarMuitos(q) {
+            const ritmo = await guarda.novosPorDia(r.did).catch(() => 0);
+            folha.abrir(`Guardar ${cartoes(q)}?`, h("p", { class: "pe-s cr-diz" }, ritmo ? `Em ${novosPorDia(ritmo)}, são ${dias(Math.ceil(q / ritmo))} só para ver estes pela primeira vez, sem contar os novos que já estão na fila.` : "Eles entram no fim da fila dos novos."),
+                h("div", { class: "pe-pilha" }, botao(`Guardar ${cartoes(q)}`, () => { folha.fechar(); void guardarMarcados(true); }), botao("Escolher menos", folha.fechar, "q")));
+        }
+        async function guardarMarcados(confirmado = false) {
+            const vao = r.cartoes.filter((c) => c.sim && c.aviso !== "vazio"), q = vao.reduce((t, c) => t + quantos(c), 0);
             if (salvando || !vao.length) return;
+            if (q > LISTA_GRANDE && !confirmado) return confirmarMuitos(q);
             salvando = true;
             contar();
             try {
@@ -326,7 +330,7 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
         function pronto(cids) {
             const fora = r.cartoes.filter((c) => !c.igual).length;
             pagina.aoSair = null;
-            terminar({ cids, onde: nomeDaMateria(), comArtigo: Object.keys(r.artigos ?? {}).length > 0, fora, rever: () => { pilha.pop(); void revisar(r); }, aoSair: () => { if (!r.fim) { r.fim = true; void guarda.apagarRascunho(r.id).then(mudou); } } });
+            terminar({ cids, onde: nomeDaMateria(), comArtigo: Object.keys(r.artigos ?? {}).length > 0, fora, rever: () => { paginas.tirar(); void revisar(r); }, aoSair: () => { if (r.fim) return; if (fora) return mudou(); r.fim = true; void guarda.apagarRascunho(r.id).then(mudou); } });
         }
         ir(pagina);
     }
@@ -336,7 +340,7 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
             titulo: `${cartoes(cids.length)} ${cids.length === 1 ? "guardado" : "guardados"}`, aoSair,
             montar: () => ({
                 corpo: [h("div", { class: "cr-fim" }, h("div", { class: "cr-ok" }, icone("ok")), h("p", null, `${cids.length === 1 ? "Está" : "Estão"} em ${onde}${comArtigo ? ", com o texto da fonte junto" : ""}. ${cids.length === 1 ? "Ele entra" : "Eles entram"} no fim da fila dos novos.`)),
-                    fora > 0 && h("div", { class: "pe-ls" }, h("button", { type: "button", class: "pe-rw", onclick: rever }, h("span", { class: "pe-g" }, fora === 1 ? "Rever o que ficou de fora" : `Rever os ${n(fora)} que ficaram de fora`, h("small", null, `${fora === 1 ? "Ele some" : "Eles somem"} quando você sair desta tela.`)), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")))],
+                    fora > 0 && h("div", { class: "pe-ls" }, h("button", { type: "button", class: "pe-rw", onclick: rever }, h("span", { class: "pe-g" }, fora === 1 ? "Rever o que ficou de fora" : `Rever os ${n(fora)} que ficaram de fora`, h("small", null, `${fora === 1 ? "Ele fica" : "Eles ficam"} em Criar, até você salvar ou descartar.`)), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")))],
                 pe: [botao("Concluir", fechar), estudar() && botao(cids.length === 1 ? "Estudar este agora" : "Estudar estes agora", () => { const abrir = estudar(); fechar(); void abrir(cids, "Cartões novos"); }, "q")].filter(Boolean),
             }),
         }, { trocar: true });
@@ -385,7 +389,7 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
 
     // --- com ajuda da IA
     async function comIA({ texto = "", nome = "" } = {}) {
-        const lista = await materias(), e = { texto, nome, did: paraEscolher(lista), copiado: false }, pagina = { titulo: "Com ajuda da IA", montar };
+        const lista = await materias(), e = { texto, nome, did: await materiaCerta(lista, nome), escolheu: false, copiado: false }, pagina = { titulo: "Com ajuda da IA", montar };
         const materia = () => lista.find((m) => m.did === e.did)?.nome.split(" › ")[0] ?? "";
         async function copiar(b) {
             const pedido = montarPedido({ texto: e.texto, fonte: e.nome.trim(), materia: materia() });
@@ -417,16 +421,16 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
             ligarFonte(r, limpo, nomeDaFonte);
             await marcarRepetidos(r);
             await guarda.guardarRascunho(r);
-            pilha.pop();
+            paginas.tirar();
             await revisar(r);
         }
         function montar() {
-            const area = caixa({ rows: 4, "aria-label": "Seu texto", placeholder: "Cole o texto aqui. Ou deixe em branco e anexe o arquivo no Claude.", oninput: () => { e.texto = area.value; }, onpaste: (ev) => { const html = ev.clipboardData?.getData("text/html"); if (!html || !/<(?:s|strike|del)\b|line-through/i.test(html)) return; ev.preventDefault(); area.setRangeText(limparHtml(html).texto, area.selectionStart, area.selectionEnd, "end"); e.texto = area.value; } }, e.texto), nomeDaFonte = campo({ placeholder: "Ex.: aula de licitações", "aria-label": "Lei ou fonte", oninput: () => { e.nome = nomeDaFonte.value; } }, e.nome);
+            const area = caixa({ rows: 4, "aria-label": "Seu texto", placeholder: "Cole o texto aqui. Ou deixe em branco e anexe o arquivo no Claude.", oninput: () => { e.texto = area.value; }, onpaste: (ev) => { const html = ev.clipboardData?.getData("text/html"); if (!html || !/<(?:s|strike|del)\b|line-through/i.test(html)) return; ev.preventDefault(); area.setRangeText(limparHtml(html).texto, area.selectionStart, area.selectionEnd, "end"); e.texto = area.value; } }, e.texto), nomeDaFonte = campo({ placeholder: "Ex.: aula de licitações", "aria-label": "Lei ou fonte", oninput: () => { e.nome = nomeDaFonte.value; void acertarMateria(lista, e); } }, e.nome);
             const passo = (num, titulo, texto, ...resto) => h("div", { class: "pe-cd cr-passo" }, h("span", { class: "cr-num", "aria-hidden": "true" }, num), h("div", { class: "pe-g" }, h("b", null, titulo), h("p", { class: "pe-s" }, texto), resto));
             const copia = botao(e.copiado ? "Copiar de novo" : "Copiar pedido", () => void copiar(copia), "q ms-menor");
             return { corpo: [
                 h("p", { class: "pe-s cr-sub" }, "Para doutrina, resumo ou questão comentada, em que a regra da lei seca não serve."),
-                h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", null, "Fonte"), nomeDaFonte), linhaDaMateria(lista, e.did, (v) => { e.did = v; })),
+                h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", null, "Fonte"), nomeDaFonte), linhaDaMateria(lista, e.did, (v) => { e.did = v; e.escolheu = true; })),
                 passo(1, "Copie o pedido", "O app junta o seu texto e as regras para virar cartão.", area, copia),
                 passo(2, "Cole no Claude", "Use a conta que você já tem. Copie a resposta inteira.", h("a", { class: "pe-bt q ms-menor cr-elo", href: "https://claude.ai/new", target: "_blank", rel: "noopener noreferrer" }, "Abrir o Claude")),
                 passo(3, "Traga a resposta", "Ela vira uma lista para você revisar, igual à da lei.", botao("Colar resposta", () => void trazer(), "ms-menor")),
@@ -457,5 +461,5 @@ export function criarTelasDeCriar({ api, guarda, ler, guardar, telaMudou, mudou,
     }
 
     const imagem = criarTelaDeImagem({ api, guarda, ir, refazer, avisar, materias, paraEscolher, linhaDaMateria, terminar });
-    return { telaCriar, colar, comIA, imagem, escolherPdf: () => escolherPdf((x) => colar(x)), fechar, folha, aberta: () => !!tela };
+    return { telaCriar, colar, comIA, imagem, escolherPdf: () => escolherPdf((x) => colar(x)), fechar, folha, aberta: () => !!paginas.tela() };
 }

@@ -110,11 +110,54 @@ export function criarFolha(telaMudou, classe = "") {
     return { abrir, fechar };
 }
 
+/**
+ * A tela inteira com botão de voltar. Cada página é { titulo, montar() → { corpo, pe }, aoSair? };
+ * `ir` empilha, `voltar` desempilha e `refazer(pagina)` redesenha, se for ela que está à vista.
+ */
+export function criarPaginas({ telaMudou, icone, classe, aoFechar }) {
+    let tela = null, pilha = [];
+    function mostrar() {
+        const pagina = pilha.at(-1);
+        if (!pagina) return fechar();
+        if (!tela) {
+            tela = h("dialog", { class: `pe ${classe}`, onkeydown: semAtalhos, oncancel: (e) => { e.preventDefault(); voltar(); }, onclose: () => { tela?.remove(); tela = null; } });
+            document.body.append(tela);
+            tela.showModal();
+        }
+        const { corpo, pe } = pagina.montar();
+        tela.setAttribute("aria-label", pagina.titulo);
+        tela.replaceChildren(h("header", { class: "cr-cab" }, h("button", { type: "button", class: "cr-rd", "aria-label": "Voltar", onclick: voltar }, icone("volta")), pagina.semTitulo ? null : h("h1", { tabindex: "-1" }, pagina.titulo)), ...corpo.flat(3).filter(Boolean), ...(pe ? [h("div", { class: "cr-pe" }, pe)] : []));
+        tela.scrollTop = pagina.rolagem ?? 0;
+        telaMudou();
+    }
+    function ir(pagina, { trocar = false } = {}) {
+        if (tela && pilha.length) pilha.at(-1).rolagem = tela.scrollTop;
+        if (trocar) pilha.pop();
+        pilha.push(pagina);
+        mostrar();
+        tela?.querySelector("h1")?.focus({ preventScroll: true });
+    }
+    function voltar() {
+        if (pilha.at(-1)?.presa) return; // algo está sendo gravado
+        pilha.pop()?.aoSair?.();
+        if (pilha.length) mostrar();
+        else fechar();
+    }
+    function fechar() {
+        const estava = !!tela;
+        while (pilha.length) pilha.pop().aoSair?.();
+        if (tela) { telaMudou(); tela.close(); }
+        aoFechar(estava);
+    }
+    const refazer = (pagina) => { if (pilha.at(-1) === pagina && tela) { pagina.rolagem = tela.scrollTop; mostrar(); } };
+    return { ir, voltar, fechar, refazer, tela: () => tela, atual: () => pilha.at(-1), /** Tira a página sem mostrar a de baixo: outra vai entrar no lugar. */ tirar: () => pilha.pop() };
+}
+
 /** Um aviso por cima de qualquer tela nossa. Os do app ficam atrás delas, onde ninguém vê. */
 export function avisar(titulo, texto) {
     const f = criarFolha(() => {});
     f.abrir(titulo, h("p", { class: "pe-s", style: "margin:-6px 4px 0;font-size:.95rem", role: "alert" }, texto), h("div", { class: "pe-pilha" }, botao("Entendi", f.fechar)));
 }
 
-/** O que uma extensão oferece à outra. O Plano de estudo, as Cores da Memória, o Treino e o Criar rápido preenchem; o Modo simples usa. */
-export const ponte = { provas: [], verProva: null, novaProva: null, aoMudar: null, vespera: null, treino: null, aoLigarTreino: null, aoTreinar: null, estudarCartoes: null, criar: null, aoLigarCriar: null };
+/** O que uma extensão oferece à outra. O Plano de estudo, as Cores da Memória, o Treino, o Criar rápido e os Baralhos em grupo preenchem; o Modo simples usa. */
+export const ponte = { provas: [], verProva: null, novaProva: null, contaDoComeco: null, aoMudar: null, vespera: null, treino: null, aoLigarTreino: null, aoTreinar: null, estudarCartoes: null, criar: null, aoLigarCriar: null, grupo: null, aoMudarGrupo: null };

@@ -2,14 +2,12 @@
  * Contas do Modo simples. Só números: nada aqui lê ou muda a coleção.
  * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
  */
-export const SEGUNDOS_PADRAO = 9;
+import { novosNoTempo } from "./tempo-contas.js";
+
 export const DIAS_DA_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
 
-/** Segundos por cartão num dia, contando as repetições dele. Com pouco histórico, usa 9. */
-export const ritmo = (ms, cartoes) => (cartoes >= 20 ? Math.min(60, Math.max(2, ms / 1000 / cartoes)) : SEGUNDOS_PADRAO);
-export const minutos = (cartoes, segundos) => (cartoes ? Math.max(1, Math.round((cartoes * segundos) / 60)) : 0);
-/** Quantos cartões cabem em 5 minutos. */
-export const cabemEm5Min = (segundos) => Math.max(5, Math.floor(300 / segundos));
+/** Quantas revisões cabem em 5 minutos. */
+export const cabemEm5Min = (segundos) => Math.max(5, Math.floor(300 / segundos.revisao));
 
 /** As respostas da primeira pergunta. "sem": ainda não há data para perguntar. */
 export const OBJETIVOS = [
@@ -18,11 +16,9 @@ export const OBJETIVOS = [
     { id: "faculdade", nome: "Faculdade", icone: "livro" },
     { id: "idiomas", nome: "Idiomas", icone: "fala" },
 ];
-/** Cada cartão novo por dia acaba pedindo umas 10 revisões por dia (manual do Anki). */
-export const novosPara = (minutosPorDia, segundos) => Math.max(1, Math.floor((minutosPorDia * 60) / (segundos * 11)));
 /** O limite do Anki vale para cada baralho: aqui, o tempo é dividido entre eles. */
-export const novosEmCada = (minutosPorDia, segundos, baralhos) => Math.max(1, Math.floor(novosPara(minutosPorDia, segundos) / Math.max(1, baralhos)));
-/** O limite de revisões precisa caber essas 10; senão o Anki segura os cartões novos. */
+export const novosEmCada = (minutosPorDia, segundos, baralhos) => Math.max(1, Math.floor(novosNoTempo(minutosPorDia, segundos) / Math.max(1, baralhos)));
+/** Cada novo por dia acaba pedindo umas 10 revisões por dia, e o limite precisa caber todas; senão o Anki segura os cartões novos. */
 export const revisoesPara = (novos, atual = 200) => Math.max(atual, novos * 10);
 
 /** Já estuda no Anki há tempo? Então os limites são escolha da pessoa, e o app não pergunta sozinho. */
@@ -62,7 +58,7 @@ export const comNovos = (lista) => lista.filter((b) => !b.filtrado && b.total > 
 export const somarHoje = (lista) => lista.reduce((t, b) => ({ novos: t.novos + b.novos, aprendendo: t.aprendendo + b.aprendendo, revisar: t.revisar + b.revisar, falta: t.falta + b.falta }), { novos: 0, aprendendo: 0, revisar: 0, falta: 0 });
 
 /** O que vem amanhã num baralho: as revisões que vencem mais o que sobrou, e os novos, dentro dos limites. */
-export const amanha = ({ vencem, sobra, novos, limiteRevisoes, limiteNovos }) => Math.min(vencem + sobra, limiteRevisoes) + Math.min(novos, limiteNovos);
+export const amanha = ({ vencem, sobra, novos, limiteRevisoes, limiteNovos }) => ({ novos: Math.min(novos, limiteNovos), revisar: Math.min(vencem + sobra, limiteRevisoes) });
 
 /** Dias leves do Anki: 1 = normal, 0,5 = reduzido, 0 = mínimo. Segunda é o primeiro. */
 export const lerDiasLeves = (v) => DIAS_DA_SEMANA.map((_, i) => (v?.length === 7 ? v[i] < 1 : false));
@@ -70,6 +66,38 @@ export const gravarDiasLeves = (marcados, antes) => (marcados.some(Boolean) ? ma
 
 /** Só o cartão com o estilo de fábrica do Anki ganha letra maior; o que a pessoa personalizou fica igual. */
 export const estiloDeFabrica = (css) => /\.card\s*\{[^}]*font-family:\s*arial;?[^}]*font-size:\s*20px/i.test(css ?? "");
+
+const FONTES_COMUNS = /^(?:-apple-system|system-ui|blinkmacsystemfont|"?segoe ui"?|roboto|ubuntu|arial|helvetica|"?helvetica neue"?|sans-serif|ui-sans-serif)$/i;
+/** Preto, branco e os cinzas quase iguais a eles. */
+const corComum = (v) => {
+    if (/^(?:black|white|inherit|transparent|none)$/.test(v)) return true;
+    const x = /^#([\da-f]{3}|[\da-f]{6})$/.exec(v)?.[1], [r, g, b] = x ? (x.length === 3 ? [...x].map((c) => c + c) : x.match(/../g)).map((c) => parseInt(c, 16)) : [];
+    return !!x && Math.max(r, g, b) - Math.min(r, g, b) <= 6 && (r <= 60 || r >= 215);
+};
+const BASICAS = {
+    "font-family": (v) => v.split(",").every((x) => FONTES_COMUNS.test(x.trim())),
+    "font-size": (v) => /^(?:1[4-9]|2[0-4])(?:\.\d+)?px$/.test(v), "line-height": (v) => /^(?:1(?:\.\d+)?|normal)$/.test(v), "text-align": (v) => /^(?:left|center|start)$/.test(v),
+    color: (v) => corComum(v), background: (v) => corComum(v), "background-color": (v) => corComum(v),
+};
+/**
+ * O visual mais básico possível, como o que outros apps escrevem ao exportar: letra comum, preto no branco e nada
+ * além disso. Ele segue o desenho do app; qualquer regra a mais (cor, fonte própria, moldura, classe) é escolha de
+ * quem fez o cartão, e ele fica igual.
+ */
+export function estiloSimples(css) {
+    if (estiloDeFabrica(css)) return true;
+    const limpo = (css ?? "").replace(/\/\*[\s\S]*?\*\//g, " "), regras = [...limpo.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    if (!regras.length || limpo.replace(/[^{}]+\{[^{}]*\}/g, "").trim()) return false;
+    const pares = (x) => x.split(";").map((d) => d.split(/:(.*)/s).slice(0, 2).map((y) => y?.trim().toLowerCase())).filter(([p]) => p);
+    let cartao = false;
+    for (const [, seletores, corpo] of regras) for (const s of seletores.split(",").map((x) => x.trim())) {
+        if (/^(?:\.card|(?:\.card)?\.night_?mode(?:\s*\.card)?)$/i.test(s)) {
+            cartao ||= /^\.card$/i.test(s);
+            if (!pares(corpo).every(([p, v]) => BASICAS[p]?.(v))) return false;
+        } else if (!/^(?:ul|ol|li|p|hr|img)$/i.test(s) || !pares(corpo).every(([p]) => /^(?:margin|padding|max-width|max-height|height|width)(?:-|$)/.test(p))) return false;
+    }
+    return cartao;
+}
 
 /** O prazo do botão, como se fala: "<10min(s)" vira "<10 min"; "6,2mês(es)", "6,2 meses". */
 export function prazo(texto) {

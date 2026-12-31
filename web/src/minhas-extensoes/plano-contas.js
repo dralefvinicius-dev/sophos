@@ -91,6 +91,15 @@ export function repartirNovos(provas, escopos, hojeISO) {
     return partes;
 }
 
+/** Arredonda sem inflar a soma: 3,9 + 6,3 + 2,3 + 1,5 dá 4 + 6 + 2 + 2 = 14, e não 16. `partes`: Map chave -> número. */
+export function inteiros(partes) {
+    const res = new Map([...partes].map(([k, v]) => [k, Math.floor(v + 1e-9)]));
+    const sobra = paraCima(soma([...partes.values()])) - soma([...res.values()]);
+    const fila = [...partes].sort((a, b) => (b[1] - res.get(b[0])) - (a[1] - res.get(a[0])) || b[1] - a[1]);
+    for (const [k] of fila.slice(0, Math.max(0, sobra))) res.set(k, res.get(k) + 1);
+    return res;
+}
+
 /**
  * O limite que cada baralho deve ter hoje. Devolve Map baralho -> { review?, new?, newMin? };
  * o que não aparece aqui volta ao que era antes do plano.
@@ -118,11 +127,13 @@ export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencem
         }
     }
     for (const d of parados) ritmo.set(d, 0);
+    // os de cima somam o que a prova pede; os de dentro podem arredondar para cima, porque o de cima segura
+    const topos = inteiros(new Map([...noPlano].filter((d) => !arvore.acima(d).some((c) => noPlano.has(c))).map((d) => [d, somar(ritmo, d)])));
     for (const d of noPlano) {
-        pôr(d, { new: paraCima(somar(ritmo, d)) });
+        pôr(d, { new: topos.get(d) ?? paraCima(somar(ritmo, d)) });
         // o baralho de cima também limita: só sobe se estiver segurando a prova
         for (const cima of arvore.acima(d)) {
-            if (!noPlano.has(cima)) pôr(cima, { newMin: paraCima(somar(ritmo, cima)) });
+            if (!noPlano.has(cima)) pôr(cima, { newMin: Math.max(paraCima(somar(ritmo, cima)), somar(topos, cima)) });
         }
     }
     for (const r of recs) {

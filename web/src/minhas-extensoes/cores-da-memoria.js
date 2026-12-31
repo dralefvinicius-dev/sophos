@@ -266,9 +266,9 @@ export default {
             const nomes = (await api.backend.getDeckNames({ skipEmptyDefault: true, includeFiltered: false }, quieto)).entries;
             const v = await api.dialogs.openForm([
                 { key: "tipo", label: "O que revisar", type: "select", value: "errados", options: Object.entries(VESPERA).map(([value, x]) => ({ value, label: x.nome })) },
-                { key: "baralho", label: "De qual baralho", type: "select", value: "", options: [{ value: "", label: "Todos" }, ...nomes.map((d) => ({ value: d.name, label: d.name }))] },
+                { key: "baralho", label: "De qual deck", type: "select", value: "", options: [{ value: "", label: "Todos" }, ...nomes.map((d) => ({ value: d.name, label: d.name }))] },
                 { key: "limite", label: "Máximo de cartões", type: "number", value: 100, min: 1, max: 9999, step: 1 },
-            ], { title: NOME_VESPERA, text: "Os cartões voltam sozinhos ao baralho original depois de estudados.", okLabel: "Montar" });
+            ], { title: NOME_VESPERA, text: "Os cartões voltam sozinhos ao deck original depois de estudados.", okLabel: "Montar" });
             if (!v) return;
             const x = VESPERA[v.tipo];
             const busca = montarBusca(x.busca, v.baralho);
@@ -279,7 +279,7 @@ export default {
                 if (existente) await api.backend.emptyFilteredDeck({ did: existente.id }, quieto);
                 const achados = await api.backend.searchCards({ search: `${busca} -is:suspended -is:buried -deck:filtered`, order: { value: { case: "none", value: {} } } }, quieto);
                 if (!achados.ids.length) {
-                    await api.dialogs.showInfo("Nenhum cartão se encaixa agora. Ficam de fora os suspensos, os ocultos e os que já estão em outro baralho filtrado.");
+                    await api.dialogs.showInfo("Nenhum cartão se encaixa agora. Ficam de fora os suspensos, os ocultos e os que já estão em outro deck filtrado.");
                     return;
                 }
                 if (x.ordem === 8) await completarDatas(api, achados.ids);
@@ -315,7 +315,7 @@ export default {
         if (document.querySelector(".deck-browser, .overview, .reviewer")) semVerificacaoLenta().catch(console.error);
 
         api.setConfigAction(async () => {
-            const rotulos = { faixa: "Faixa de cor durante o estudo", chance: "Mostrar a chance de lembrar", baralhos: "Barra de cores nos baralhos", painel: "Símbolo de cor no Painel", botoes: "Botões de resposta coloridos" };
+            const rotulos = { faixa: "Faixa de cor durante o estudo", chance: "Mostrar a chance de lembrar", baralhos: "Barra de cores nos decks", painel: "Símbolo de cor no Painel", botoes: "Botões de resposta coloridos" };
             const v = await api.dialogs.openForm(Object.entries(rotulos).map(([key, label]) => ({ key, label, type: "checkbox", value: cfg[key] })), { title: "Cores da Memória" });
             if (!v) return;
             api.setConfig({ ...api.getConfig({}), ...v });

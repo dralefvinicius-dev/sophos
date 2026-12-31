@@ -11,6 +11,7 @@ import { criarIndice, escondido, pedacos } from "./criar-sugestoes.js";
 
 const quieto = { alertOnError: false };
 export const LACUNA = "Sophos: Lacuna", PERGUNTA = "Sophos: Pergunta";
+const CAMPOS = { [LACUNA]: ["Texto", "Comentário", "Fonte", "Artigo"], [PERGUNTA]: ["Pergunta", "Resposta", "Comentário", "Fonte", "Artigo"] };
 const CASA = "case when c.odid then c.odid else c.did end";
 const PRIMEIRO = "case when instr(n.flds, char(31)) then substr(n.flds, 1, instr(n.flds, char(31))-1) else n.flds end";
 const JULGUE = '<div class="sophos-ce">Certo ou errado?</div>';
@@ -81,11 +82,16 @@ export function criarGuarda({ api }) {
         const nomes = (await backend.getNotetypeNames({}, quieto)).entries;
         return new Map(nomes.filter((e) => e.name === LACUNA || e.name === PERGUNTA).map((e) => [e.name, e.id]));
     }
+    /** "Sophos: Lacuna (grupo)" veio num baralho assinado: é o mesmo tipo, criado no app de outra pessoa. */
+    async function tipoDe(ntid) {
+        const t = await backend.getNotetype({ ntid }, quieto), nome = t.name.replace(/ \(grupo\)\+*$/, "");
+        return CAMPOS[nome]?.join() === t.fields.map((c) => c.name).join() ? nome : undefined;
+    }
     async function garantirTipos() {
         const tem = await tipos();
         for (const [nome, kind, campos, frente, meio] of [
-            [LACUNA, StockNotetype_Kind.CLOZE, ["Texto", "Comentário", "Fonte", "Artigo"], "{{cloze:Texto}}", "{{cloze:Texto}}"],
-            [PERGUNTA, StockNotetype_Kind.BASIC, ["Pergunta", "Resposta", "Comentário", "Fonte", "Artigo"], "{{Pergunta}}", "{{FrontSide}}\n\n<hr id=answer>\n\n{{Resposta}}"],
+            [LACUNA, StockNotetype_Kind.CLOZE, CAMPOS[LACUNA], "{{cloze:Texto}}", "{{cloze:Texto}}"],
+            [PERGUNTA, StockNotetype_Kind.BASIC, CAMPOS[PERGUNTA], "{{Pergunta}}", "{{FrontSide}}\n\n<hr id=answer>\n\n{{Resposta}}"],
         ]) {
             if (tem.has(nome)) continue;
             const t = texto((await backend.getStockNotetypeLegacy({ kind }, quieto)).json), molde = t.flds[0];
@@ -146,7 +152,16 @@ export function criarGuarda({ api }) {
         return { nids: nids.map(String), cids: await cartoesDe(nids) };
     }
     const cartoesDe = async (nids) => (await db.all(`select id from cards where nid in (${nids.map(String).join(",") || 0}) order by due, ord`)).map(([x]) => String(x));
-    const deImagem = async () => { for (const { id } of (await backend.getNotetypeNames({}, quieto)).entries) if ((await backend.getNotetype({ ntid: id }, quieto)).config?.originalStockKind === StockNotetype_OriginalStockKind.IMAGE_OCCLUSION) return id; return null; };
+    /** O tipo de nota de imagem do Anki. O que veio num baralho assinado só serve se for o único: o motor não cria outro. */
+    async function deImagem() {
+        let doGrupo = null;
+        for (const { id, name } of (await backend.getNotetypeNames({}, quieto)).entries) {
+            if ((await backend.getNotetype({ ntid: id }, quieto)).config?.originalStockKind !== StockNotetype_OriginalStockKind.IMAGE_OCCLUSION) continue;
+            if (!/ \(grupo\)\+*$/.test(name)) return id;
+            doGrupo ??= id;
+        }
+        return doGrupo;
+    }
     /** Uma imagem com partes escondidas, no tipo de nota do próprio Anki. */
     async function salvarImagem({ dados, oclusao, fonte, did, materia }) {
         const nome = (await backend.addMediaFile({ desiredName: `sophos-${Date.now()}.jpg`, data: dados }, quieto)).val;
@@ -163,10 +178,10 @@ export function criarGuarda({ api }) {
 
     /** O que já existe na coleção, para avisar dos repetidos. */
     async function indice() {
-        const linhas = await db.all(`select n.id, ${PRIMEIRO} from notes n`);
-        return criarIndice(linhas.map(([id, f]) => {
+        const linhas = await db.all(`select n.id, ${PRIMEIRO}, n.flds from notes n`);
+        return criarIndice(linhas.map(([id, f, flds]) => {
             const cru = String(f), julgar = cru.startsWith(JULGUE), t = semTags(julgar ? cru.slice(JULGUE.length) : cru), furos = [...t.matchAll(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g)].map((m) => m[1]);
-            return { nid: String(id), texto: t.replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1"), some: furos.join(" … "), julgar };
+            return { nid: String(id), texto: t.replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1"), some: furos.join(" … "), julgar, todo: semTags(String(flds).split("\x1f").filter((x) => !x.startsWith("<div data-chave=")).join(" ")).replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1") };
         }).filter((x) => x.texto.trim() && !/image-occlusion:/.test(x.texto)));
     }
     /** Pergunta, resposta e baralho de uma nota, para mostrar o cartão repetido. */
@@ -180,7 +195,7 @@ export function criarGuarda({ api }) {
     // --- a fonte, durante o estudo
     /** A nota de um cartão nosso: { nid, tipo, rascunho, fonte, comentario, artigo }. Null para qualquer outra. */
     async function abrirNota(nid) {
-        const nota = await backend.getNote({ nid: BigInt(nid) }, quieto), nome = [...(await tipos())].find(([, id]) => id === nota.notetypeId)?.[0];
+        const nota = await backend.getNote({ nid: BigInt(nid) }, quieto), nome = await tipoDe(nota.notetypeId);
         if (!nome) return null;
         const f = nota.fields, base = nome === LACUNA ? 1 : 2, rascunho = nome === LACUNA ? deLacuna(f[0]) : dePergunta(f[0], f[1]);
         return { nota, nome, base, rascunho: rascunho && { ...rascunho, fonte: semTags(f[base + 1] ?? ""), comentario: semTags(f[base] ?? "") || undefined }, artigo: deArtigo(f[base + 2]) };
@@ -217,5 +232,20 @@ export function criarGuarda({ api }) {
     const apagarRascunho = (id) => api.files.remove(arquivo(id));
     const leisUsadas = async () => [...new Set((await db.all("select distinct tags from notes where mid in (select id from notetypes where name in (?1, ?2))", LACUNA, PERGUNTA)).flatMap(([t]) => String(t).trim().split(/\s+/)).filter((t) => t.includes("::")).map((t) => t.split("::").at(-1).replaceAll("_", " ")))].slice(0, 20);
 
-    return { salvar, salvarImagem, indice, verNota, abrirNota, atualizarNota, doArtigo, rascunhos, guardarRascunho, apagarRascunho, leisUsadas, escondido };
+    /** O deck em que entrou o último cartão desta lei, ou null. A etiqueta "Matéria::Lei" vai na cópia e na sincronização. */
+    async function materiaUsada(lei) {
+        const t = etiqueta(lei);
+        if (!t) return null;
+        const did = await db.scalar(`select ${CASA} from cards c join notes n on n.id=c.nid where n.mid in (select id from notetypes where name in (?1, ?2)) and instr(lower(n.tags)||' ', lower(?3))>0 order by n.id desc limit 1`, LACUNA, PERGUNTA, `::${t} `);
+        return did === null || did === undefined ? null : String(did);
+    }
+
+    /** Quantos novos por dia esta matéria mostra: o menor limite entre ela e as de cima. */
+    async function novosPorDia(did) {
+        const nome = (await backend.getDeck({ did: BigInt(did) }, quieto)).name.split("::"), acima = nome.map((_, i) => nome.slice(0, i + 1).join("::")), todos = (await backend.getDeckNames({ skipEmptyDefault: false, includeFiltered: false }, quieto)).entries.filter((d) => acima.includes(d.name));
+        const limites = await Promise.all(todos.map(async (d) => { const u = await backend.getDeckConfigsForUpdate({ did: d.id }, quieto); return u.currentDeck.limits.new ?? u.allConfig.map((x) => x.config).find((c) => c.id === u.currentDeck.configId).config.newPerDay; }));
+        return limites.length ? Math.min(...limites) : 0;
+    }
+
+    return { salvar, salvarImagem, materiaUsada, novosPorDia, indice, verNota, abrirNota, atualizarNota, doArtigo, rascunhos, guardarRascunho, apagarRascunho, leisUsadas, escondido };
 }

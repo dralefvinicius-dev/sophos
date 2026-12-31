@@ -5,6 +5,7 @@
  * O app não fala com nenhuma IA: a pessoa copia o pedido e cola a resposta. Por isso a leitura
  * aceita mais de um formato e diz o que não entendeu, em vez de falhar.
  */
+import { semMarca } from "./criar-pessoal.js";
 import { conferir, posicoes } from "./criar-sugestoes.js";
 
 /** O pedido. Sem texto, a pessoa anexa o arquivo na conversa. */
@@ -16,7 +17,10 @@ Regras:
 - Dê preferência a prazos, números, exceções (salvo, exceto, vedado), conceitos, competências e diferenças que as bancas trocam.
 - Use só o que está no material. Não complete com o que você sabe e não invente artigo nem julgado.
 - Se algo no material parecer revogado, desatualizado ou contraditório, não faça cartão disso: avise no fim, depois da palavra AVISO:
-- Pergunta com até 40 palavras e resposta com até 25.
+- Pergunta com até 30 palavras e uma resposta só, com até 8. Dois prazos no mesmo artigo viram dois cartões.
+- Nada de "Cite", "Quais são" ou "O que diz o artigo". Em lista que a prova mistura, pergunte item por item: "A moratória suspende, extingue ou exclui o crédito tributário?"
+- Na lacuna, esconda um trecho só, com até 5 palavras. A pergunta não pode entregar a resposta.
+- Não faça cartão de exemplo, caso hipotético, nome de ministro, número de processo nem data de julgamento. Enunciado de questão não é regra: use só o que o gabarito ou o comentário confirmar.
 - Misture os três tipos: lacuna, pergunta e certo ou errado. No certo ou errado, faça metade certa e metade errada, e explique o erro.
 - Em "Fonte", escreva de onde saiu o cartão (artigo, parágrafo, página ou tópico)${fonte ? `. O material é: ${fonte}` : ""}.
 ${materia ? `- A matéria é ${materia}.\n` : ""}
@@ -34,7 +38,7 @@ Resposta: Errado
 Explicação: Pode, com procuração específica.
 Fonte: art. 13, § 3º
 
-${texto.trim() ? `Material:\n"""\n${texto.trim()}\n"""` : "O material está no arquivo que vou anexar nesta conversa."}`;
+${texto.trim() ? `Material:\n"""\n${semMarca(texto).trim()}\n"""` : "O material está no arquivo que vou anexar nesta conversa."}`;
 }
 
 const CAMPOS = [[/^(?:lacuna|cloze|omiss[ãa]o)$/, "lacuna"], [/^(?:pergunta|frente|quest[ãa]o|front|question|q|p)$/, "frente"], [/^(?:certo ou errado|certo\/errado|julgue|afirma[çc][ãa]o|assertiva|verdadeiro ou falso|item|c\/e)$/, "julgar"],

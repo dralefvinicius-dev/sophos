@@ -1,24 +1,37 @@
 import { expect, test } from "bun:test";
 
 import * as c from "../src/minhas-extensoes/modo-simples-contas.js";
+import * as t from "../src/minhas-extensoes/tempo-contas.js";
 
 const no = (deckId: number, name: string, n: number[], children: unknown[] = []) => ({ deckId: BigInt(deckId), name, filtered: false, newCount: n[0], learnCount: n[1], reviewCount: n[2], children });
 
-test("tempo: usa o ritmo da pessoa e 9 segundos sem histórico", () => {
-    expect(c.ritmo(0, 0)).toBe(9);
-    expect(c.ritmo(200_000, 100)).toBe(2);
-    expect(c.minutos(84, 9.3)).toBe(13);
-    expect(c.minutos(1, 9)).toBe(1);
-    expect(c.minutos(0, 9)).toBe(0);
-    expect(c.cabemEm5Min(9)).toBe(33);
-    expect(c.cabemEm5Min(100)).toBe(5);
+test("tempo: conta as respostas do dia; sem histórico, 9 segundos cada e duas por cartão novo", () => {
+    expect(t.ritmoDe({})).toEqual({ novo: 18, revisao: 9 });
+    expect(t.ritmoDe({ msNovos: 600_000, novos: 20, msRevisoes: 200_000, revisoes: 100 })).toEqual({ novo: 30, revisao: 2 });
+    expect(t.ritmoDe({ msNovos: 600_000, novos: 19, msRevisoes: 1, revisoes: 19 })).toEqual(t.PADRAO);
+    expect(t.minutosDoDia({ novos: 80 }, t.PADRAO)).toBe(24);
+    expect(t.minutosDoDia({ novos: 13, aprendendo: 5, revisar: 20 }, t.PADRAO)).toBe(8);
+    expect(t.minutosDoDia({ revisar: 1 }, t.PADRAO)).toBe(1);
+    expect(t.minutosDoDia({}, t.PADRAO)).toBe(0);
+    expect(c.cabemEm5Min(t.PADRAO)).toBe(33);
+    expect(c.cabemEm5Min({ novo: 100, revisao: 100 })).toBe(5);
+});
+
+test("as revisões de cada novo crescem com os dias, até 10", () => {
+    expect([0, 7, 63, 230, 1000].map((d) => t.revisoesPorNovo(d))).toEqual([0, 1.9, 5.8, 10, 10]);
+    expect(t.revisoesPorNovo()).toBe(10);
+    expect(t.revisoesPorNovo(45)).toBeGreaterThan(4);
+    for (let d = 1; d < 260; d++) expect(t.revisoesPorNovo(d)).toBeGreaterThanOrEqual(t.revisoesPorNovo(d - 1));
+    expect(Math.round(t.minutosDoRitmo(14, t.PADRAO, 63))).toBe(16);
+    expect(t.novosNoTempo(15, t.PADRAO, 63)).toBe(12);
+    expect(t.minutosDoRitmo(t.novosNoTempo(30, t.PADRAO, 90), t.PADRAO, 90)).toBeLessThanOrEqual(30);
 });
 
 test("primeiro uso: novos que cabem no tempo, com revisões suficientes para eles", () => {
-    expect([15, 30, 60].map((m) => c.novosPara(m, 9))).toEqual([9, 18, 36]);
-    expect(c.novosPara(15, 60)).toBe(1);
-    expect([1, 2, 10].map((q) => c.novosEmCada(15, 9, q))).toEqual([9, 4, 1]);
-    expect(c.novosEmCada(30, 9, 0)).toBe(18);
+    expect([15, 30, 60].map((m) => t.novosNoTempo(m, t.PADRAO))).toEqual([8, 16, 33]);
+    expect(t.novosNoTempo(15, { novo: 60, revisao: 60 })).toBe(1);
+    expect([1, 2, 10].map((q) => c.novosEmCada(15, t.PADRAO, q))).toEqual([8, 4, 1]);
+    expect(c.novosEmCada(30, t.PADRAO, 0)).toBe(16);
     expect(c.revisoesPara(9)).toBe(200);
     expect(c.revisoesPara(36)).toBe(360);
     expect(c.revisoesPara(9, 9999)).toBe(9999);
@@ -41,8 +54,8 @@ test("baralhos: soma os de dentro e esconde o Padrão vazio", () => {
 });
 
 test("amanhã respeita os limites", () => {
-    expect(c.amanha({ vencem: 30, sobra: 400, novos: 900, limiteRevisoes: 200, limiteNovos: 15 })).toBe(215);
-    expect(c.amanha({ vencem: 30, sobra: 0, novos: 3, limiteRevisoes: 200, limiteNovos: 15 })).toBe(33);
+    expect(c.amanha({ vencem: 30, sobra: 400, novos: 900, limiteRevisoes: 200, limiteNovos: 15 })).toEqual({ novos: 15, revisar: 200 });
+    expect(c.amanha({ vencem: 30, sobra: 0, novos: 3, limiteRevisoes: 200, limiteNovos: 15 })).toEqual({ novos: 3, revisar: 30 });
 });
 
 test("dias leves: vai e volta sem perder o que já estava", () => {
@@ -57,6 +70,15 @@ test("letra maior só no estilo de fábrica", () => {
     expect(c.estiloDeFabrica(".card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n}")).toBe(true);
     expect(c.estiloDeFabrica(".card { font-family: Georgia; font-size: 18px; }")).toBe(false);
     expect(c.estiloDeFabrica(undefined)).toBe(false);
+});
+
+test("o visual básico segue o desenho do app; o personalizado fica igual", () => {
+    const dele = ".card { font-family: -apple-system, system-ui, Arial, sans-serif; font-size: 20px; line-height: 1.45; text-align: left; color: black; background-color: white; }\n.nightMode.card { color: #f2f2f2; background-color: #1c1c1e; }\nul { padding-left: 1.2em; margin: 0.4em 0; }";
+    expect(c.estiloSimples(dele)).toBe(true);
+    expect(c.estiloSimples(".card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}")).toBe(true);
+    for (const mudanca of [["color: black", "color: navy"], ["-apple-system", "Georgia"], ["text-align: left", "text-align: justify"], ["20px", "32px"], ["background-color: white", "background-color: #fffbe6"], ["line-height: 1.45;", "line-height: 1.45; border: 2px solid;"], ["ul {", ".dica {"], ["ul {", "ul { color: red;"], [".nightMode", "@import url(x.css);\n.nightMode"]])
+        expect([mudanca[1], c.estiloSimples(dele.replace(mudanca[0], mudanca[1]))]).toEqual([mudanca[1], false]);
+    for (const nada of ["", undefined, "ul { margin: 0; }", ".card {"]) expect(c.estiloSimples(nada)).toBe(false);
 });
 
 test("voz: sem código, sem áudio e só a resposta no verso", () => {

@@ -56,7 +56,12 @@ export default {
             await api.backend.setCurrentDeck({ did: BigInt(did) }, { alertOnError: false });
             api.main.moveToState("overview");
         }
-        const linha = (rotulo, valor) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, rotulo), h("span", { class: "pe-v" }, valor));
+        const linha = (rotulo, valor, nota) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, rotulo, nota && h("small", null, nota)), h("span", { class: "pe-v" }, valor));
+        /** O tempo perto da prova, com o do começo ao lado: as revisões vão se juntando. */
+        const linhaDoTempo = ({ comeco, fim }) => {
+            const [a, b] = [comeco, fim].map((x) => Math.max(1, Math.round(x)));
+            return linha("Tempo por dia", `cerca de ${n(b)} min`, b > a && `Perto da prova. No começo, cerca de ${n(a)}`);
+        };
 
         /** Barras de uma série só; tocar numa barra mostra o número dela. */
         function grafico(barras, legenda, eixo) {
@@ -136,15 +141,33 @@ export default {
             else if (!a.cabe) partes.push(`${ritmo}${a.outros ? `, e as outras provas já usam ${n(a.outros)}` : ""}. ${a.livre < 1 ? "Para esta prova caber, você precisa passar da sua média." : `Nesse ritmo, ${plural(a.fora, "cartão ficaria", "cartões ficariam")} de fora.`}`);
             for (const v of a.mudaram ?? []) partes.push(`${v.nome} passa de ${n(v.de)} para ${novosPorDia(v.para)}, porque as duas provas dividem cartões.`);
             if (a.repetidos) partes.push(`${plural(a.repetidos, "cartão também é", "cartões também são")} de outra prova, que vem antes. ${a.repetidos === 1 ? "Ele conta" : "Eles contam"} uma vez só, lá.`);
-            if (prova.tipo === "etiquetas" && a.fase === "aprender") partes.push("Com etiquetas, os novos de cada dia vêm num baralho à parte, porque o limite do Anki é por baralho.");
+            if (prova.tipo === "etiquetas" && a.fase === "aprender") partes.push("Com etiquetas, os novos de cada dia vêm num deck à parte, porque o limite do Anki é por deck.");
             return partes;
+        }
+
+        /** O baralho "Padrão" vazio não entra em prova. */
+        const comCartao = (foto) => (d) => foto.arvore.abaixo(d).length && (d !== "1" || foto.somar(new Map([...foto.baralhoDoNovo.values()].map((x) => [x, 1])), d));
+        const RETA = 10;
+        /** Prova com todos os baralhos: o ponto de partida de "Nova prova" e a conta das perguntas do começo. */
+        const provaNova = (foto, data, nome = "") => ({ id: `p${Date.now().toString(36)}`, nome, data, tipo: "baralhos", dids: data ? foto.raizes.filter(comCartao(foto)) : [], tags: [], reta: RETA });
+        /**
+         * As perguntas do começo usam a mesma conta de "Nova prova". Null quando não há o que dividir: sem cartão novo
+         * ou já na reta final. Só leitura; `criar` é que grava a prova.
+         */
+        async function contaDoComeco(data) {
+            const agora = await motor.atualizar({ soLer: true }), prova = provaNova(agora.foto, data, "Minha prova"), a = prova.dids.length ? await motor.simular(prova, agora) : null;
+            if (a?.fase !== "aprender" || !a.necessario) return null;
+            return {
+                novos: a.proprios, dias: a.aprender, porDia: a.necessario, reta: RETA, tempo: (porDia) => motor.tempo(a, porDia, a.ritmoGeral),
+                criar: (porDia) => mudar((e) => { e.provas.push({ ...prova, porDia, ...(porDia < a.necessario && { mantido: a.necessario }) }); }),
+            };
         }
 
         /** `quando`: a data que a pessoa já deu nas perguntas do começo. */
         async function editarProva(id, quando = "") {
-            const { estado, foto } = dados, temCartao = (d) => foto.arvore.abaixo(d).length && (d !== "1" || foto.somar(new Map([...foto.baralhoDoNovo.values()].map((x) => [x, 1])), d));
+            const { estado, foto } = dados, temCartao = comCartao(foto);
             const existente = estado.provas.find((p) => p.id === id);
-            const p = existente ? structuredClone(existente) : { id: `p${Date.now().toString(36)}`, nome: "", data: quando, tipo: "baralhos", dids: quando ? foto.raizes.filter(temCartao) : [], tags: [], reta: 10 };
+            const p = existente ? structuredClone(existente) : provaNova(foto, quando);
             const etiquetas = await motor.etiquetas(), conta = h("div", { "aria-live": "polite" }), salvar = botao(existente ? "Salvar" : "Criar plano", comEspera(async () => gravar())), pilha = h("div", { class: "pe-pilha" }, salvar);
             let a = null, vez = 0, cota = null;
             const completa = () => p.data && (p.tipo === "baralhos" ? p.dids : p.tags).length > 0;
@@ -152,7 +175,7 @@ export default {
             async function recalcular() {
                 const minha = ++vez;
                 salvar.disabled = !completa();
-                if (!completa()) return conta.replaceChildren(h("p", { class: "pe-ft" }, "Escolha a data e pelo menos um baralho ou etiqueta para ver a conta."));
+                if (!completa()) return conta.replaceChildren(h("p", { class: "pe-ft" }, "Escolha a data e pelo menos um deck ou etiqueta para ver a conta."));
                 const r = await motor.simular(p, dados);
                 if (minha !== vez) return;
                 a = r;
@@ -161,11 +184,10 @@ export default {
                     salvar.disabled = true;
                     return conta.replaceChildren(h("div", { class: "pe-aviso" }, "Essa data já passou."));
                 }
-                const g = motor.carga(a, cota, a.ritmoGeral), media = g.reduce((t, x) => t + x.minutos, 0) / g.length;
                 conta.replaceChildren(
                     h("div", { class: "pe-hd" }, "A conta"),
                     h("div", { class: "pe-ls" }, linha("Faltam", contagem(a)), linha("Dias para aprender", n(a.aprender)), linha("Cartões novos", n(a.proprios || a.novos)),
-                        a.fase === "aprender" && linha("Novos por dia", `${n(a.proprios)} ÷ ${n(a.aprender)} = ${n(a.necessario)}`), a.fase === "aprender" && linha("Tempo por dia", `cerca de ${n(Math.max(1, media))} min`)),
+                        a.fase === "aprender" && linha("Novos por dia", `${n(a.proprios)} ÷ ${n(a.aprender)} = ${n(a.necessario)}`), a.fase === "aprender" && linhaDoTempo(motor.tempo(a, cota, a.ritmoGeral))),
                     ...textoDoRitmo(a, p).map((t) => h("div", { class: "pe-aviso" }, t)),
                 );
                 menor.hidden = a.cabe || a.fase !== "aprender" || a.livre < 1 || a.livre >= a.necessario;
@@ -215,9 +237,9 @@ export default {
                 }));
                 desenhar();
                 const aba = (tipo, nome) => h("button", { type: "button", "aria-pressed": String(p.tipo === tipo), onclick: () => { p.tipo = tipo; escolhas(); void recalcular(); } }, nome);
-                alvo.replaceChildren(h("div", { class: "pe-sg" }, aba("baralhos", "Baralhos"), aba("etiquetas", "Etiquetas")),
+                alvo.replaceChildren(h("div", { class: "pe-sg" }, aba("baralhos", "Decks"), aba("etiquetas", "Etiquetas")),
                     ...(itens.length > 12 ? [h("input", { type: "text", class: "largo", placeholder: "Procurar", "aria-label": "Procurar", style: "margin-bottom:10px", oninput: (e) => desenhar(e.target.value) })] : []),
-                    itens.length ? lista : h("p", { class: "pe-ft" }, deck ? "Nenhum baralho ainda." : "Os seus cartões ainda não têm etiquetas."));
+                    itens.length ? lista : h("p", { class: "pe-ft" }, deck ? "Nenhum deck ainda." : "Os seus cartões ainda não têm etiquetas."));
             }
             escolhas();
             abrirFolha(existente ? "Editar prova" : "Nova prova",
@@ -232,7 +254,7 @@ export default {
         async function verProva(id) {
             const { estado, foto, analise } = dados, p = estado.provas.find((x) => x.id === id);
             if (!p) return fecharFolha();
-            const a = analise.porProva.get(id), ritmo = analise.ritmo, g = motor.carga(a, p.porDia, ritmo), media = g.reduce((t, x) => t + x.minutos, 0) / g.length;
+            const a = analise.porProva.get(id), ritmo = analise.ritmo, g = motor.carga(a, p.porDia, ritmo);
             const barras = g.map((x, k) => ({ valor: x.total, hoje: k === 0, texto: `${k ? dataLonga(somarDias(foto.hojeISO, k)) : "Hoje"}: ${cartoes(x.total)} (${plural(x.novos, "novo", "novos")}), ${n(x.minutos)} min` }));
             const filtrado = estado.filtrados[id]?.reta ?? estado.filtrados[id]?.novos, destino = filtrado ?? p.dids[0];
             const avisos = textoDoRitmo({ ...a, cabe: a.cabe || p.porDia < a.necessario }, p);
@@ -258,7 +280,7 @@ export default {
                     h("p", { class: "pe-s", style: "margin-top:6px" }, dataLonga(p.data)),
                     h("div", { class: "pe-tl" }, h("span", { class: a.fase === "reta" ? "fim" : "y", style: `flex:${Math.max(1, a.aprender)}` }, a.fase === "reta" ? "Aprender ✓" : "Aprender"), p.reta > 0 && h("span", { class: a.fase === "reta" ? "y" : "", style: `flex:${Math.max(1, p.reta)}` }, "Reta final"))),
                 h("div", { class: "pe-hd" }, "Seu plano", h("button", { type: "button", onclick: () => void editarProva(id) }, "Editar")),
-                h("div", { class: "pe-ls" }, linha("Cartões novos restantes", n(a.fase === "aprender" ? a.proprios : a.novos)), linha("Novos por dia", a.fase === "reta" ? "0 (reta final)" : n(p.porDia)), a.fase === "aprender" && linha("A conta", `${n(a.proprios)} ÷ ${n(a.aprender)} dias = ${n(a.necessario)}`), a.fase === "aprender" && linha("Tempo por dia", `cerca de ${n(Math.max(1, media))} min`),
+                h("div", { class: "pe-ls" }, linha("Cartões novos restantes", n(a.fase === "aprender" ? a.proprios : a.novos)), linha("Novos por dia", a.fase === "reta" ? "0 (reta final)" : n(p.porDia)), a.fase === "aprender" && linha("A conta", `${n(a.proprios)} ÷ ${n(a.aprender)} dias = ${n(a.necessario)}`), a.fase === "aprender" && linhaDoTempo(motor.tempo(a, p.porDia, ritmo)),
                     h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Data da prova"), data)),
                 avisos.map((t) => h("div", { class: "pe-aviso" }, t)),
                 h("div", { class: "pe-hd" }, "Carga dos próximos 14 dias"), grafico(barras, null, ["Hoje", dataLonga(somarDias(foto.hojeISO, 13)).split(", ")[1]]),
@@ -285,7 +307,7 @@ export default {
                 blocos.push(h("div", { class: "pe-cd" }, h("h3", null, `Você tem ${n(lista[0].atrasados)} atrasados em ${lista[0].nome}`), h("p", { class: "pe-s" }, "Recuperar em 3, 7 ou 14 dias?"),
                     h("div", { class: "pe-dupla" }, agoraNao, botao("Ver as opções", () => escolherRitmo(lista[0])))));
             } else if (lista.length) {
-                blocos.push(h("div", { class: "pe-cd" }, h("h3", null, `Você tem ${n(lista.reduce((t, o) => t + o.atrasados, 0))} atrasados`), h("p", { class: "pe-s" }, "Escolha um baralho para recuperar em 3, 7 ou 14 dias."),
+                blocos.push(h("div", { class: "pe-cd" }, h("h3", null, `Você tem ${n(lista.reduce((t, o) => t + o.atrasados, 0))} atrasados`), h("p", { class: "pe-s" }, "Escolha um deck para recuperar em 3, 7 ou 14 dias."),
                     h("div", { style: "margin:8px -16px 0" }, lista.map((o) => h("button", { type: "button", class: "pe-rw", onclick: () => escolherRitmo(o) }, h("span", { class: "pe-g" }, o.nome), h("span", { class: "pe-v" }, n(o.atrasados)), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")))),
                     h("div", { class: "pe-dupla" }, agoraNao)));
             }
@@ -342,9 +364,10 @@ export default {
         const aoAparecer = () => document.visibilityState === "visible" && document.querySelector(".deck-browser") && void aoVoltar();
         document.addEventListener("visibilitychange", aoAparecer);
         ponte.verProva = (id) => void verProva(id);
+        ponte.contaDoComeco = contaDoComeco;
         ponte.novaProva = (data) => dados && void editarProva(undefined, data || "");
         api.onUnload(() => {
-            Object.assign(ponte, { provas: [], verProva: null, novaProva: null });
+            Object.assign(ponte, { provas: [], verProva: null, novaProva: null, contaDoComeco: null });
             ponte.aoMudar?.();
             rodada++;
             document.removeEventListener("visibilitychange", aoAparecer);
