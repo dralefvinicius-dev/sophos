@@ -5,13 +5,13 @@
  * a barra de cima, os botões, o gesto de arrastar, a passagem de um baralho para o outro
  * e a tela do fim.
  */
-import { botao, cartoes, dias, h, n, semAtalhos } from "./comum.js";
+import { botao, cartoes, dias, h, n, ponte, semAtalhos } from "./comum.js";
 import { cabemEm5Min, estiloDeFabrica, minutos, prazo as falarPrazo, textoFalado } from "./modo-simples-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
 const CINCO = 5 * 60000;
-const ORDEM = { esquecendo: 8, atrasoRelativo: 10 };
+const ORDEM = { sorteio: 1, esquecendo: 8, atrasoRelativo: 10 };
 
 /**
  * Vai dentro do cartão, junto da resposta. Só responde com um arrasto claro para o lado:
@@ -61,8 +61,9 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         api.main.moveToState("review");
         return true;
     }
+    /** Devolve false quando não havia nenhum cartão para abrir. */
     async function comecar(dados) {
-        if (montando) return;
+        if (montando) return true;
         montando = true;
         try {
             telaMudou();
@@ -72,6 +73,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
                 sessao = null;
                 esconder(false);
                 api.main.reset();
+                return false;
             }
         } catch (erro) {
             sessao = null;
@@ -80,6 +82,33 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         } finally {
             montando = false;
         }
+        return true;
+    }
+    /** Um baralho filtrado do próprio Anki, apagado no fim. Fica anotado para não sobrar se o app fechar no meio. */
+    async function criarFiltro(nome, busca, limite, ordem) {
+        const f = await backend.getOrCreateFilteredDeck({ did: 0n }, quieto), molde = f.config.searchTerms[0];
+        f.name = nome;
+        f.allowEmpty = true;
+        f.config.reschedule = true;
+        f.config.searchTerms = [Object.assign(molde.clone(), { search: busca, limit: limite, order: ordem })];
+        const filtro = String((await backend.addOrUpdateFilteredDeck(f, quieto)).id);
+        guardar({ cinco: filtro });
+        return filtro;
+    }
+    /** Estuda só estes cartões (os que a pessoa errou no simulado). É estudo normal: conta como revisão. */
+    async function estudarCartoes(cids, nome) {
+        if (montando) return;
+        await arrumar();
+        let filtro = null;
+        montando = true;
+        try {
+            filtro = await criarFiltro(nome, `cid:${cids.join(",")}`, cids.length, ORDEM.sorteio);
+        } catch (erro) {
+            await api.dialogs.showWarning(`Não deu para montar o estudo: ${api.dialogs.errorMessage(erro)}`);
+        } finally {
+            montando = false;
+        }
+        if (filtro && !(await comecar({ tipo: "cartoes", nome, filtro, fila: [filtro] }))) await api.dialogs.showWarning("Esses cartões estão pausados ou foram adiados para amanhã. Eles voltam na data deles.");
     }
 
     /**
@@ -93,13 +122,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         try {
             if (foto.soma.revisar) {
                 const fsrs = await backend.getConfigJson({ val: "fsrs" }, quieto).then((r) => JSON.parse(new TextDecoder().decode(r.json)) === true, () => false);
-                const f = await backend.getOrCreateFilteredDeck({ did: 0n }, quieto), molde = f.config.searchTerms[0];
-                f.name = "Só 5 minutos";
-                f.allowEmpty = true;
-                f.config.reschedule = true;
-                f.config.searchTerms = [Object.assign(molde.clone(), { search: "is:due -is:suspended -is:buried -is:learn", limit: cabemEm5Min(foto.segundos), order: fsrs ? ORDEM.esquecendo : ORDEM.atrasoRelativo })];
-                filtro = String((await backend.addOrUpdateFilteredDeck(f, quieto)).id);
-                guardar({ cinco: filtro });
+                filtro = await criarFiltro("Só 5 minutos", "is:due -is:suspended -is:buried -is:learn", cabemEm5Min(foto.segundos), fsrs ? ORDEM.esquecendo : ORDEM.atrasoRelativo);
             }
         } catch (erro) {
             console.error("Modo simples:", erro);
@@ -111,16 +134,18 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     }
     /**
      * O Anki desconta do limite do dia só o que foi respondido no próprio baralho. O que saiu
-     * dele para os 5 minutos é somado aqui, no mesmo registro, para "faltam hoje" diminuir.
+     * dele para um filtro nosso é somado aqui, no mesmo registro, para "faltam hoje" diminuir.
      */
     async function contarNoDia(s) {
         const vistos = new Set(), por = new Map();
         for (const x of s.pilha) {
             if (!x || vistos.has(x.cid)) continue;
             vistos.add(x.cid);
-            por.set(x.casa, (por.get(x.casa) ?? 0) + 1);
+            const conta = por.get(x.casa) ?? { novos: 0, revisoes: 0 };
+            conta[x.novo ? "novos" : "revisoes"]++;
+            por.set(x.casa, conta);
         }
-        for (const [casa, q] of por) await backend.updateStats({ deckId: BigInt(casa), newDelta: 0, reviewDelta: q, millisecondDelta: 0 }, quieto);
+        for (const [casa, q] of por) await backend.updateStats({ deckId: BigInt(casa), newDelta: q.novos, reviewDelta: q.revisoes, millisecondDelta: 0 }, quieto);
     }
     async function apagarFiltro(did) {
         const deck = await backend.getDeck({ did: BigInt(did) }, quieto).catch(() => null);
@@ -188,7 +213,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         const card = api.reviewer.card, casa = card && (card.originalDeckId || card.deckId);
         esconder(false);
         if (!encaixar()) return;
-        sessao.doFiltro = sessao.filtro && card.originalDeckId ? { cid: String(card.id), casa: String(card.originalDeckId) } : null;
+        sessao.doFiltro = sessao.filtro && card.originalDeckId ? { cid: String(card.id), casa: String(card.originalDeckId), novo: card.ctype === 0 } : null;
         if (casa) sessao.baralho = (await backend.getDeck({ did: casa }, quieto)).name.split("::").at(-1);
         if (api.reviewer.card !== card || !sessao) return;
         await Promise.resolve();
@@ -255,15 +280,16 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
                 await apagarFiltro(s.filtro);
             }
             if (!s.feitos) return void api.main.reset();
-            const [foto, r] = await Promise.all([fotografar(), db.first("select count(distinct cid), sum(time), sum(ease>1), count(*) from revlog where id>=? and ease>0", s.ini)]);
+            const [foto, r, errados] = await Promise.all([fotografar(), db.first("select count(distinct cid), sum(time), sum(ease>1), count(*) from revlog where id>=? and ease>0", s.ini), db.all("select distinct cid from revlog where id>=? and ease=1", s.ini)]);
+            const treinar = ponte.treino && errados.length > 0, ritmo = foto.ritmo;
             const falta = foto.soma.falta, amanha = falta ? 0 : await cargaDeAmanha(foto), [vistos, ms, certos, respostas] = r.map((x) => Number(x ?? 0));
             const linha = (a, b) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a), h("span", { class: "pe-v" }, b));
             fim = h("dialog", { class: "pe ms-fim", "aria-label": falta ? "Boa!" : "Pronto por hoje", onkeydown: semAtalhos, onclose: () => { fim?.remove(); fim = null; } },
                 h("div", { class: "ms-fim-meio" }, h("div", { class: "ms-ok grande" }, icone("ok")), h("h1", { tabindex: "-1" }, falta ? "Boa!" : "Pronto por hoje"),
                     h("p", null, !falta ? "Você fechou os cartões do dia." : s.tipo === "baralho" && s.nome ? `Você fechou ${s.nome} por hoje.` : `Você estudou ${cartoes(vistos)}.`),
-                    h("div", { class: "pe-ls" }, linha("Cartões", n(vistos)), linha("Acertos", `${Math.round((certos / Math.max(1, respostas)) * 100)}%`), linha("Tempo", `${Math.max(1, Math.round(ms / 60000))} min`), linha("Sequência", dias(foto.sequencia.dias)),
+                    h("div", { class: "pe-ls" }, linha("Cartões", n(vistos)), linha("Acertos", `${Math.round((certos / Math.max(1, respostas)) * 100)}%`), linha("Tempo", `${Math.max(1, Math.round(ms / 60000))} min`), ritmo ? linha("Sequência", ritmo.hojeConta ? dias(ritmo.dias) : `faltam ${n(ritmo.faltam)} hoje`) : !ponte.treino && linha("Sequência", dias(foto.sequencia.dias)), ritmo && linha("Nível", `${n(ritmo.nivel)}, faltam ${cartoes(ritmo.falta)}`),
                         falta ? linha("Ainda faltam hoje", `${cartoes(falta)}, ${minutos(falta, foto.segundos)} min`) : linha("Amanhã", amanha ? `cerca de ${cartoes(amanha)}, ${minutos(amanha, foto.segundos)} min` : "nada marcado"))),
-                h("div", { class: "ms-fim-pe" }, botao("Concluir", () => { telaMudou(); fim?.close(); })));
+                h("div", { class: "ms-fim-pe" }, treinar && botao(errados.length === 1 ? "Treinar o que errei" : `Treinar os ${n(errados.length)} que errei`, () => { telaMudou(); fim?.close(); ponte.treino?.treinarErros(errados.map(([c]) => String(c))); }, "q"), botao("Concluir", () => { telaMudou(); fim?.close(); })));
             document.body.append(fim);
             fim.showModal();
             fim.querySelector("h1").focus({ preventScroll: true });
@@ -336,7 +362,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     });
 
     return {
-        comecar, cincoMinutos, arrumar,
+        comecar, cincoMinutos, arrumar, estudarCartoes,
         parar() {
             window.speechSynthesis?.cancel();
             sessao = null;

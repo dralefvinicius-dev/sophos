@@ -6,7 +6,7 @@
  */
 import { themeSetting } from "$web/app/theme";
 
-import { botao, h, plural, semAtalhos } from "./comum.js";
+import { botao, h, plural, semAtalhos, ponte } from "./comum.js";
 import { comNovos, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
@@ -172,6 +172,8 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             h("div", { class: "pe-pilha" }, restaurar),
             h("div", { class: "pe-hd" }, "Seu objetivo"),
             h("div", { class: "pe-ls" }, abre(objetivo ? `${objetivo.nome}, ${cfg.inicio.minutos} min` : "Objetivo e tempo por dia", () => void fila.then(() => refazerPerguntas(id)), "Ajusta os novos por dia com três perguntas")),
+            ponte.treino && h("div", { class: "pe-hd" }, "Motivação"),
+            ponte.treino && h("div", { class: "pe-ls" }, ponte.treino.chave()),
             h("div", { class: "pe-hd" }, "Aparência"),
             h("div", { class: "pe-ls" }, linha("Tema", lista("Tema", [["follow", "Igual ao aparelho"], ["light", "Claro"], ["dark", "Escuro"]], localeTema(), (v) => themeSetting.set(v)))),
             h("div", { class: "pe-hd" }, "Seus dados"),

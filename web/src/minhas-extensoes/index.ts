@@ -34,6 +34,13 @@ export const minhasExtensoes: MinhaExtensao[] = [
         load: () => import("./modo-simples.js"),
     },
     {
+        id: "treino",
+        name: "Treino",
+        description: "Jogos com os seus cartões (Combinar, Certo ou errado e Simulado), sequência com folgas, níveis e o Progresso em português. Não altera as datas das revisões.",
+        jaLigada: true,
+        load: () => import("./treino.js"),
+    },
+    {
         id: "toque-duplo",
         name: "Toque duplo",
         description: "Ignora o segundo toque apressado no estudo, para não responder um cartão sem ver a resposta.",

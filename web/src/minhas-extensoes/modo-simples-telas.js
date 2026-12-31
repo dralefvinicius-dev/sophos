@@ -13,10 +13,12 @@ import { windows } from "$web/app/windows";
 
 import { botao, cartoes, h, n, plural, ponte } from "./comum.js";
 import { OBJETIVOS, quando } from "./modo-simples-contas.js";
-import { icone } from "./modo-simples-estilo.js";
+import { desenho, icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
-const NOMES = ["Hoje", "Criar", "Cartões", "Progresso", "", "Mais"];
+/** As abas do app, na ordem dele, com o nome e o desenho daqui. A de sincronizar fica escondida. */
+const ABAS = [["hoje", "Hoje", "hoje"], ["criar", "Criar", "criar"], ["cartoes", "Cartões"], ["progresso", "Progresso"], ["sinc"], ["mais", "Mais"]];
+const TITULO = { mais: "Mais", baralhos: "Baralhos", treino: "Treino", progresso: "Progresso" };
 
 export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, estudar, refazerPerguntas, telaOriginal }) {
     const { backend } = api, raiz = document.documentElement;
@@ -45,6 +47,7 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
             cabeca("Mais"),
             h("div", { class: "pe-ls" },
                 linha("livro", "Baralhos", "Abrir, renomear, criar e apagar", () => void abrir("baralhos")),
+                ponte.treino && linha("busca", "Cartões", "Ver, buscar, editar e apagar", () => api.actions.onBrowse()),
                 linha("trazer", "Importar arquivo", "Cartões do Anki ou de outro app", () => void api.actions.onImport()),
                 ponte.vespera && linha("alvo", "Véspera da prova", "Monta uma revisão do que você mais erra", () => ponte.vespera())),
             h("div", { class: "pe-hd" }, "Seu estudo"),
@@ -97,10 +100,10 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         if (!tela) return;
         const minha = ++rodada, era = tela.dataset.qual, onde = tela.scrollTop;
         try {
-            const partes = await (qual === "mais" ? telaMais() : telaBaralhos());
+            const partes = await { mais: telaMais, baralhos: telaBaralhos, treino: ponte.treino?.telaTreino, progresso: () => ponte.treino.telaProgresso({ abrirAjustes: () => void ajustes.abrir() }) }[qual]();
             if (minha !== rodada || !tela) return;
             tela.dataset.qual = qual;
-            tela.setAttribute("aria-label", qual === "mais" ? "Mais" : "Baralhos");
+            tela.setAttribute("aria-label", TITULO[qual]);
             tela.replaceChildren(...partes.filter(Boolean));
             tela.scrollTop = era === qual ? onde : 0;
             if (era !== qual) tela.querySelector("h1").focus({ preventScroll: true });
@@ -119,7 +122,8 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
             (document.querySelector(".app .main") ?? document.body).after(tela);
         }
         raiz.classList.add("ms-aba-aberta");
-        raiz.classList.toggle("ms-em-mais", !deHoje);
+        if (deHoje) delete raiz.dataset.msAba;
+        else raiz.dataset.msAba = nome === "baralhos" ? "mais" : nome;
         await desenhar();
     }
     function fechar() {
@@ -129,22 +133,45 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         qual = null;
         tela.remove();
         tela = null;
-        raiz.classList.remove("ms-aba-aberta", "ms-em-mais");
+        raiz.classList.remove("ms-aba-aberta");
+        delete raiz.dataset.msAba;
     }
 
     // --- a barra de baixo
     function nomear() {
-        document.querySelectorAll("nav.tab-bar .tab").forEach((b, i) => { if (NOMES[i]) b.setAttribute("aria-label", NOMES[i]); });
+        const barra = document.querySelector("nav.tab-bar");
+        raiz.classList.toggle("ms-com-treino", !!ponte.treino);
+        if (!barra) return;
+        const doApp = [...barra.querySelectorAll('.tab:not([data-ms="treino"])')];
+        doApp.forEach((b, i) => {
+            const [id, nome, figura] = ABAS[i] ?? [], svg = b.querySelector("svg.icon");
+            if (b.dataset.ms || !id) return;
+            b.dataset.ms = id;
+            if (nome) b.setAttribute("aria-label", nome);
+            if (figura && svg) { desenhosDoApp.set(svg, svg.innerHTML); svg.innerHTML = desenho(figura); }
+        });
+        const nossa = barra.querySelector('[data-ms="treino"]');
+        if (!ponte.treino) nossa?.remove();
+        else if (!nossa && doApp[1]) {
+            // a aba nova é uma cópia da vizinha, para ter a mesma forma
+            const b = doApp[1].cloneNode(true);
+            b.dataset.ms = "treino";
+            b.removeAttribute("aria-current");
+            b.setAttribute("aria-label", "Treino");
+            b.querySelector("svg.icon").innerHTML = desenho("raio");
+            doApp[0].after(b);
+        }
     }
-    /** Antes do app: "Mais" abre a nossa tela, e sair dela por outra aba a fecha. */
+    const desenhosDoApp = new Map();
+    /** Antes do app: Mais, Treino e Progresso abrem as nossas telas, e sair delas por outra aba as fecha. */
     function aoTocar(e) {
         const aba = e.target.closest?.("nav.tab-bar .tab");
         if (!aba) return;
-        const lista = [...aba.parentNode.querySelectorAll(".tab")], i = lista.indexOf(aba);
-        if (i === lista.length - 1) {
+        const { ms } = aba.dataset;
+        if (ms === "mais" || (ponte.treino && (ms === "treino" || ms === "progresso"))) {
             e.stopImmediatePropagation();
             e.preventDefault();
-            if (qual !== "mais") void abrir("mais");
+            if (qual !== ms || abertas.length) void abrir(ms);
         } else {
             fechar();
         }
@@ -159,11 +186,19 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
 
     return {
         abrir, fechar, atualizar: () => void desenhar(), aberta: () => !!qual,
+        /** O Treino foi ligado ou desligado. */
+        aoLigarTreino() {
+            nomear();
+            if (!ponte.treino && (qual === "treino" || qual === "progresso")) fechar();
+        },
         parar() {
             fechar();
             vigia.disconnect();
             document.removeEventListener("click", aoTocar, true);
-            document.querySelectorAll("nav.tab-bar .tab").forEach((b) => b.removeAttribute("aria-label"));
+            document.querySelector('nav.tab-bar [data-ms="treino"]')?.remove();
+            document.querySelectorAll("nav.tab-bar .tab").forEach((b) => { b.removeAttribute("aria-label"); delete b.dataset.ms; });
+            for (const [svg, antes] of desenhosDoApp) svg.innerHTML = antes;
+            raiz.classList.remove("ms-com-treino");
             for (const f of paradas) f();
         },
     };

@@ -6,7 +6,7 @@
  * As telas originais do Anki não são alteradas: ficam escondidas ou ganham outro estilo
  * enquanto a extensão está ligada, e continuam a um toque (em "Mais"). Desligar devolve tudo.
  */
-import { botao, cartoes, criarFolha, CSS_COMUM, dias, h, n, ponte } from "./comum.js";
+import { botao, cartoes, criarFolha, CSS_COMUM, dias, h, n, plural, ponte } from "./comum.js";
 import { getMeta, setMeta } from "$web/app/profiles";
 import { requestPersistentStorage, STORAGE_WARNING } from "$web/app/pwa";
 import { onSync, syncAuth } from "$web/app/sync";
@@ -57,6 +57,16 @@ export default {
         const abertos = new Set();
         let dados = null, rodada = 0, perguntou = null;
 
+        /** Sequência, folgas e nível, da extensão Treino. Null sem ela ou com a sequência desligada. */
+        async function ritmoDoDia(falta) {
+            try {
+                const r = await ponte.treino?.ritmo();
+                return r && !falta && (await ponte.treino.fecharDia(r)) ? await ponte.treino.ritmo() : r ?? null;
+            } catch (erro) {
+                console.error("Modo simples:", erro);
+                return null;
+            }
+        }
         /** Uma leitura da coleção para a tela Hoje. Nada é gravado. */
         async function fotografar() {
             const tempo = await backend.schedTimingToday({}, quieto), viraEm = Number(tempo.nextDayAt);
@@ -68,9 +78,10 @@ export default {
                 db.first("select ls from col"),
                 db.first("select count(*), min(id), sum(type=1 and ease>0) from revlog"),
             ]);
+            const ritmo = await ritmoDoDia(contas.somarHoje(contas.baralhos(arvore, new Map())).falta);
             const cont = new Map(porBaralho.map(([d, total, vistos]) => [String(d), { total, vistos }])), todos = contas.baralhos(arvore, cont);
             return {
-                hoje: tempo.daysElapsed, hojeISO: dataDeHoje(viraEm), viraEm, baralhos: todos, soma: contas.somarHoje(todos), segundos: contas.ritmo(estudo?.[0] ?? 0, estudo?.[1] ?? 0),
+                ritmo, hoje: tempo.daysElapsed, hojeISO: dataDeHoje(viraEm), viraEm, baralhos: todos, soma: contas.somarHoje(todos), segundos: contas.ritmo(estudo?.[0] ?? 0, estudo?.[1] ?? 0),
                 sequencia: contas.sequencia(dia.map(([d]) => d)), total: porBaralho.reduce((t, [, k]) => t + k, 0), nuvem: Number(col?.[0] ?? 0),
                 veterano: contas.veterano(Number(passado?.[0] ?? 0), Number(passado?.[1] ?? 0), Date.now()), revisoes: Number(passado?.[2] ?? 0),
             };
@@ -147,8 +158,10 @@ export default {
             const s = foto.sequencia, marcada = ler().dataDaProva, falta = marcada ? diasEntre(foto.hojeISO, marcada) : -1;
             // a data respondida no começo espera aqui até a pessoa dizer o que cai na prova
             const p = ponte.provas[0] ?? (falta >= 0 ? { falta: falta ? dias(falta) : "É hoje", nome: "Escolha os baralhos" } : null);
+            const r = foto.ritmo, sequencia = (b, nota) => [h("small", null, icone("fogo"), "Sequência"), h("b", null, b), h("small", null, nota)];
             return h("div", { class: "ms-dois" },
-                h("div", { class: "pe-cd" }, h("small", null, icone("fogo"), "Sequência"), h("b", null, s.dias ? dias(s.dias) : "Comece hoje"), h("small", null, s.dias && !s.estudouHoje ? "Estude hoje para manter" : s.dias ? "Hoje já conta" : "1 cartão já vale")),
+                r ? h("button", { type: "button", class: "pe-cd", onclick: () => ponte.treino?.abrirSequencia() }, ...sequencia(r.dias ? dias(r.dias) : "Comece hoje", r.hojeConta ? (r.folgas ? plural(r.folgas, "folga guardada", "folgas guardadas") : "Hoje já conta") : `${r.faltam === 1 ? "Falta" : "Faltam"} ${cartoes(r.faltam)} hoje`))
+                    : !ponte.treino && h("div", { class: "pe-cd" }, ...sequencia(s.dias ? dias(s.dias) : "Comece hoje", s.dias && !s.estudouHoje ? "Estude hoje para manter" : s.dias ? "Hoje já conta" : "1 cartão já vale")),
                 ponte.novaProva && h("button", { type: "button", class: "pe-cd", onclick: () => (p?.id ? ponte.verProva(p.id) : ponte.novaProva(p && marcada)) }, h("small", null, icone("alvo"), "Prova"), h("b", null, p ? p.falta : "Cadastrar"), h("small", null, p ? p.nome : "Divide os novos até a data")));
         }
         function linhaDoBaralho(b, nivel = 0) {
@@ -258,6 +271,10 @@ export default {
             if (ponte.provas.length && ler().dataDaProva) guardar({ dataDaProva: undefined });
             if (document.querySelector(".ms-topo")) desenhar();
         };
+        ponte.estudarCartoes = (cids, nome) => estudo.estudarCartoes(cids, nome);
+        /** Um jogo terminou ou a sequência foi ligada ou desligada: a tela que estiver aberta se atualiza. */
+        ponte.aoTreinar = () => { telas.atualizar(); ajustes.atualizar(); void aoVoltar(); };
+        ponte.aoLigarTreino = () => { telas.aoLigarTreino(); void aoVoltar(); };
         api.hooks.deckBrowserDidRender.append(aoVoltar);
         api.hooks.profileDidOpen.append(() => {
             dados = null;
@@ -286,7 +303,7 @@ export default {
         api.setConfigAction(() => void ajustes.abrir());
         api.onUnload(() => {
             rodada++;
-            ponte.aoMudar = null;
+            Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null });
             document.removeEventListener("click", aoBaixar, true);
             document.removeEventListener("visibilitychange", aoVoltarAoApp);
             raiz.style.removeProperty("--ms-letra");

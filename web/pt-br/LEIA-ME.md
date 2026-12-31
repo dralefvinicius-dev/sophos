@@ -75,6 +75,16 @@ dentro de `web`.
   se a soma passar do tempo escolhido, a tela Hoje oferece dividir.
 - **Data da prova:** fica guardada (`dataDaProva`) até a pessoa escolher os baralhos no Plano de estudo.
 
+## Extensão "Treino"
+
+Aba Treino, sequência com folgas, níveis e um Progresso em português. Vem ligada; desligar devolve as abas de antes.
+
+- **Só leitura.** Combinar, Certo ou errado e Simulado não gravam resposta, data nem intervalo. Recordes e um simulado pela metade ficam na configuração da extensão. A exceção é "Estudar os N que errei", no fim do simulado: monta um baralho filtrado do Anki e conta como estudo normal (a tela avisa).
+- **Perguntas** (`treino-perguntas.js`): saem dos próprios cartões, sem inteligência artificial nem internet. A resposta errada é a de outro cartão da mesma matéria, a outra metade de um "X ou Y?" ou um prazo ou termo trocado. Cartões que já são "Certo ou errado" entram primeiro. Fórmulas, só áudio e oclusão de imagem ficam de fora.
+- **Progresso**: a mesma função do motor usada no gráfico "Recuperabilidade" (`extract_fsrs_retrievability`). Com menos de 20 cartões vistos, mostra "poucos dados".
+- **Sequência**: conta o dia com 10 cartões, ou com todos os do dia se forem menos. A cada 6 dias, 1 folga (no máximo 2), usada sozinha. Os dias ganhos ficam guardados, para uma mudança de fuso não os apagar.
+- **Níveis**: cartões revisados, nunca o botão apertado.
+
 ## Extensão "Toque duplo"
 
 `../src/minhas-extensoes/toque-duplo.js`: no estudo, ignora o segundo toque dado no mesmo ponto menos de 0,4 segundo depois de a tela mudar.

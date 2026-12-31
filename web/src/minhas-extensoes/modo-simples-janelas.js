@@ -7,8 +7,9 @@
  */
 import { windows } from "$web/app/windows";
 
+import { h, ponte } from "./comum.js";
 import { CSS_JANELAS, CSS_PAGINA } from "./modo-simples-janelas-estilo.js";
-import { comLetra } from "./modo-simples-estilo.js";
+import { comLetra, icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
 const TITULOS = { addCards: "Criar cartão", stats: "Progresso" };
@@ -19,6 +20,17 @@ export function criarJanelas({ api }) {
     let buscaNova = false, parado = false;
     const folha = api.addStyle(comLetra(CSS_JANELAS));
     const noTelefone = () => raiz.dataset.layout === "phone";
+
+    /** Com a aba Treino, Cartões e as estatísticas do Anki abrem a partir de outra tela: precisam de um caminho de volta. */
+    function porVoltar(w) {
+        const tentar = () => {
+            if (parado || w.handle.closed) return;
+            const topo = [...document.querySelectorAll(w.key === "stats" ? ".app-window .window-header" : ".browser .touch-header")].at(-1);
+            if (!topo) return void requestAnimationFrame(tentar);
+            topo.prepend(h("span", { class: "pe ms-voltar" }, h("button", { type: "button", class: "ms-rd", "aria-label": "Voltar", onclick: () => void w.handle.requestClose() }, icone("volta"))));
+        };
+        tentar();
+    }
 
     /** O estilo entra assim que a página da janela existe, antes de ela aparecer. */
     function vestir(w) {
@@ -123,7 +135,8 @@ export function criarJanelas({ api }) {
             if (tratadas.has(w.id)) continue;
             tratadas.set(w.id, w.title);
             if (w.key === "browser") buscaNova = true;
-            if (TITULOS[w.key] && noTelefone()) queueMicrotask(() => w.handle.setTitle(TITULOS[w.key]));
+            if (TITULOS[w.key] && noTelefone()) queueMicrotask(() => w.handle.setTitle(w.key === "stats" && ponte.treino ? "Estatísticas" : TITULOS[w.key]));
+            if (ponte.treino && noTelefone() && (w.key === "stats" || w.key === "browser")) porVoltar(w);
             if (w.url || w.key === "browser") vestir(w);
         }
     });

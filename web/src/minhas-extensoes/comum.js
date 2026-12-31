@@ -14,7 +14,7 @@ export function h(tag, props, ...dentro) {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props ?? {})) {
         if (v === undefined || v === false) continue;
-        if (k.startsWith("on")) e[k] = v;
+        if (k.startsWith("on")) e[k] = v; // atenção: devolver false aqui cancela o toque
         else if (k === "style") e.style.cssText = v;
         else e.setAttribute(k, v === true ? "" : v);
     }
@@ -97,7 +97,7 @@ export function criarFolha(telaMudou, classe = "") {
             ...conteudo.flat().filter(Boolean),
         ];
         if (!folha) {
-            folha = h("dialog", { class: `pe pe-folha ${classe}`, onkeydown: semAtalhos, onclick: (e) => e.target === folha && fechar(), onclose: () => { folha?.remove(); folha = null; } });
+            folha = h("dialog", { class: `pe pe-folha ${classe}`, onkeydown: semAtalhos, onclick: (e) => { if (e.target === folha) fechar(); }, /* sem devolver false: isso cancelaria as chaves de dentro */ onclose: () => { folha?.remove(); folha = null; } });
             document.body.append(folha);
         }
         folha.replaceChildren(...nova);
@@ -110,5 +110,5 @@ export function criarFolha(telaMudou, classe = "") {
     return { abrir, fechar };
 }
 
-/** O que uma extensão oferece à outra. O Plano de estudo e as Cores da Memória preenchem; o Modo simples usa. */
-export const ponte = { provas: [], verProva: null, novaProva: null, aoMudar: null, vespera: null };
+/** O que uma extensão oferece à outra. O Plano de estudo, as Cores da Memória e o Treino preenchem; o Modo simples usa. */
+export const ponte = { provas: [], verProva: null, novaProva: null, aoMudar: null, vespera: null, treino: null, aoLigarTreino: null, aoTreinar: null, estudarCartoes: null };

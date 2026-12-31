@@ -15,8 +15,9 @@ export function vigiarToqueDuplo(vale = () => true) {
     let ate = 0, x = -1e3, y = -1e3;
     const telaMudou = () => { ate = performance.now() + ESPERA; };
     const filtrar = (e) => {
-        if (e.detail === 0 || !vale(e)) return;
-        if (performance.now() < ate && Math.hypot(e.clientX - x, e.clientY - y) < PERTO) {
+        if (e.detail === 0) return;
+        // a posição vale para qualquer toque; só os de `vale` podem ser ignorados
+        if (vale(e) && performance.now() < ate && Math.hypot(e.clientX - x, e.clientY - y) < PERTO) {
             e.stopPropagation();
             e.preventDefault();
         } else {

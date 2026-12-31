@@ -26,6 +26,7 @@ ${T} .app-window:not(.size-sm) .window-close, ${T} .app-window.size-sm .window-c
 ${T} .app-window.size-sm { background:var(--ms-fundo); border-radius:34px 34px 0 0; }
 ${T} .tabbed .app-window:not(.size-sm) .window-close { display:none; }
 
+.ms-voltar { flex:none; margin-right:10px; } ${T} .browser.selecting .ms-voltar { display:none; } ${T} .window-header:has(.ms-voltar) { padding-left:14px; } ${T} .browser .touch-header:has(.ms-voltar) { padding-left:14px; }
 /* Cartões */
 ${T} .browser { background:none; font-family:-apple-system,system-ui,sans-serif; }
 ${T} .browser .touch-header, ${T} .browser .touch-search, ${T} .browser .touch-view { background:none; border:0; }
@@ -91,6 +92,7 @@ ${P} .graph label:has(> input[type=radio]), ${P} .graph label:has(> input[type=c
 ${P} .graph label:has(> input:checked) { background:var(--button-primary-bg); color:#1C1500; }
 ${P} .graph label:has(> input[type=checkbox]:checked) { background:var(--cinza); color:var(--fg); } ${P} .range-box-pad { height:0; } ${P} .graphs-container > .container:first-child .legend { text-align:start; } ${P} .graphs-container .table-container { margin-top:4px; }
 ${P} .sophos-vazio { display:none !important; }
+@media (max-width:600px) { ${P}.sophos-stats .graphs-container { grid-template-columns:minmax(0,1fr) !important; } }
 ${P} .sophos-aviso { margin:6px 4px 16px; padding:0 8px; color:var(--fg-subtle); font-size:.9rem; text-align:center; text-wrap:balance; }
 
 /* Criar e editar */
