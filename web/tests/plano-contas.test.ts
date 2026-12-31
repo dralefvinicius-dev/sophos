@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import * as c from "../src/minhas-extensoes/plano-contas.js";
+
+const arvore = (pais) => {
+    const todos = Object.keys(pais);
+    const acima = (d) => (pais[d] ? [pais[d], ...acima(pais[d])] : []);
+    return { acima, abaixo: (d) => todos.filter((x) => x === d || acima(x).includes(d)) };
+};
+const T = arvore({ dir: null, adm: "dir", con: "dir", por: null });
+const ids = (n, p) => new Set(Array.from({ length: n }, (_, i) => `${p}${i}`));
+
+test("recuperação: os números das opções fecham com a fila", () => {
+    const o = c.opcoesDeRecuperacao(800, Array(14).fill(30), 10);
+    assert.deepEqual(o.map((x) => [x.dias, x.cota, x.doDia, x.total]), [[3, 267, 30, 297], [7, 115, 30, 145], [14, 58, 30, 88]]);
+    for (const x of o) assert.ok(x.cota * x.dias >= 800 && x.cota * (x.dias - 1) < 800);
+    assert.equal(c.precisaRecuperar(800, 30), true);
+    assert.equal(c.precisaRecuperar(60, 30), false);
+    assert.equal(c.precisaRecuperar(15, 1), false);
+});
+test("recuperação: faltar um dia empurra o fim, sem aumentar a cota", () => {
+    const rec = { inicio: 100, dias: 7, cota: 115, ini: 800, fila: { 100: 800 } };
+    assert.equal(c.andamento(rec, 685, 101).passou, false);
+    const falta = c.andamento(rec, 800, 101);
+    assert.deepEqual([falta.dia, falta.fim, falta.passou], [2, 8, true]);
+    const g = c.graficoDaFila(rec, 685, 101);
+    assert.deepEqual([g[0].valor, g[1].valor, g[1].hoje, g.at(-1).valor], [800, 685, true, 0]);
+});
+test("prova: 945 em 63 dias = 15; com 5 dias perdidos, 17", () => {
+    const p = { id: "a", data: "2027-03-14", reta: 10 };
+    assert.deepEqual(c.faseDaProva(p, "2026-12-31"), { faltam: 73, aprender: 63, fase: "aprender" });
+    assert.equal(c.contaDaProva(945, 63, 20).porDia, 15);
+    assert.equal(c.contaDaProva(945, 58, 20).porDia, 17);
+    assert.deepEqual(c.contaDaProva(945, 63, 10), { porDia: 15, cabe: false, fora: 315 });
+    assert.equal(c.faseDaProva(p, "2027-03-03").fase, "aprender");
+    assert.equal(c.faseDaProva(p, "2027-03-04").fase, "reta");
+    assert.equal(c.faseDaProva(p, "2027-03-14").fase, "reta");
+    assert.equal(c.faseDaProva(p, "2027-03-15").fase, "passou");
+});
+test("duas provas: o cartão em comum conta uma vez, na prova mais próxima", () => {
+    const provas = [{ id: "longe", data: "2027-05-01", reta: 10 }, { id: "perto", data: "2027-02-01", reta: 10 }];
+    const a = ids(100, "x"), b = new Set([...a, ...ids(50, "y")]);
+    const r = c.repartirNovos(provas, new Map([["perto", a], ["longe", b]]), "2026-12-31");
+    assert.deepEqual([r.get("perto").proprios.size, r.get("longe").proprios.size], [100, 50]);
+});
+test("limites: sub-baralhos, prova e recuperação juntos", () => {
+    const baralhoDoNovo = new Map([...[...ids(600, "a")].map((i) => [i, "adm"]), ...[...ids(345, "c")].map((i) => [i, "con"])]);
+    const base = { arvore: T, atrasados: new Map([["adm", 500], ["con", 300]]), vencemHoje: new Map([["adm", 18], ["con", 12]]), baralhoDoNovo, hojeISO: "2026-12-31" };
+    const p = { id: "p", tipo: "baralhos", dids: ["dir"], data: "2027-03-14", reta: 10, porDia: 15 };
+    const partes = new Map([["p", { proprios: new Set(baralhoDoNovo.keys()) }]]);
+    const l = c.limitesDoPlano({ ...base, recs: [], provas: [p], partes });
+    assert.deepEqual([l.get("dir"), l.get("adm"), l.get("con"), l.get("por")], [{ new: 15 }, { new: 10 }, { new: 6 }, undefined]);
+    const r = c.limitesDoPlano({ ...base, recs: [{ did: "dir", cota: 115 }], provas: [p], partes });
+    assert.deepEqual([r.get("dir"), r.get("adm"), r.get("con")], [{ review: 145, new: 0 }, { review: 90, new: 0 }, { review: 56, new: 0 }]);
+    const so = c.limitesDoPlano({ ...base, recs: [], provas: [{ ...p, dids: ["adm"], porDia: 30 }], partes: new Map([["p", { proprios: ids(600, "a") }]]) });
+    assert.deepEqual([so.get("adm"), so.get("dir"), so.get("con")], [{ new: 30 }, { newMin: 30 }, undefined]);
+    const reta = c.limitesDoPlano({ ...base, recs: [], provas: [{ ...p, data: "2027-01-05" }], partes: new Map([["p", { proprios: new Set() }]]) });
+    assert.deepEqual(reta.get("dir"), { new: 0 });
+});
+test("limites: volta exatamente ao que era e respeita mudança feita à mão", () => {
+    const um = c.decidirCampo(null, undefined, 145, false);
+    assert.deepEqual(um, { valor: 145, guardado: { era: null, posto: 145 }, solto: false });
+    const dois = c.decidirCampo(145, um.guardado, 120, false);
+    assert.deepEqual(dois.guardado, { era: null, posto: 120 });
+    assert.equal(c.decidirCampo(120, dois.guardado, undefined, false).valor, null);
+    assert.equal(c.decidirCampo(0, { era: 0, posto: 0 }, undefined, false).valor, 0);
+    assert.deepEqual(c.decidirCampo(50, dois.guardado, 120, false), { valor: 50, guardado: undefined, solto: true });
+    assert.deepEqual(c.decidirCampo(50, undefined, 120, true), { valor: 50, guardado: undefined, solto: true });
+});
+test("carga e pergunta", () => {
+    const g = c.cargaPorDia([10, 10, 10, 10, 10, 10], 40, 15, 3);
+    assert.deepEqual(g.map((x) => x.novos), [15, 15, 10, 0, 0, 0]);
+    assert.deepEqual(g.map((x) => x.revisoes), [10, 25, 25, 20, 25, 25]);
+    assert.equal(c.devePerguntar(17, { porDia: 15 }), true);
+    assert.equal(c.devePerguntar(18, { porDia: 15, mantido: 17 }), false);
+    assert.equal(c.devePerguntar(20, { porDia: 15, mantido: 17 }), true);
+});
+test("provas que dividem cartões: só muda quem teve a conta alterada", () => {
+    const a = { id: "a", porDia: 15 }, b = { id: "b", porDia: 27 }, m = (o) => new Map(Object.entries(o));
+    assert.deepEqual(c.ajustarVizinhas([a], [a, b], m({ a: 15 }), m({ a: 6, b: 27 })), [{ id: "a", porDia: 6 }, b]);
+    assert.deepEqual(c.ajustarVizinhas([a, b], [a], m({ a: 17, b: 27 }), m({ a: 17 })), [a]);
+    const k = { id: "a", porDia: 10, mantido: 15 };
+    assert.deepEqual(c.ajustarVizinhas([k], [k, b], m({ a: 15 }), m({ a: 12, b: 27 })), [{ id: "a", porDia: 10, mantido: 12 }, b]);
+    assert.deepEqual(c.ajustarVizinhas([k], [k, b], m({ a: 15 }), m({ a: 6, b: 27 })), [{ id: "a", porDia: 6 }, b]);
+});

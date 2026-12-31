@@ -20,3 +20,27 @@ A pasta `pacote` é o que vai para a Vercel.
 ## Licença
 
 GNU AGPL, versão 3 ou posterior, como o original. Créditos: Ankitects e colaboradores do Anki; ytkimirti, autor do Anki Anywhere.
+
+## Extensão "Plano de estudo"
+
+Fica em `../src/minhas-extensoes/`: `plano-contas.js` (as contas, sem tela), `plano-motor.js` (lê a coleção e grava os
+limites) e `plano-de-estudo.js` (as telas). Testes das contas: `bun test tests/plano-contas.test.ts`, dentro de `web`.
+
+- **Onde guarda o plano:** na configuração da coleção, chave `sophosPlano`, com os limites de antes. Vai junto na cópia de
+  segurança e na sincronização.
+- **O que muda:** os limites "Este baralho" (`reviewLimit` e `newLimit`), nunca os do preset. A única mudança no preset é a
+  ordem das revisões, que só existe lá; ela também é guardada e devolvida. Outros baralhos com o mesmo preset seguem essa
+  ordem enquanto durar a recuperação.
+- **Ordem na recuperação:** a que o manual do Anki recomenda para fila grande, com o que você está mais perto de esquecer
+  primeiro (com FSRS, chance de lembrar crescente; sem FSRS, atraso relativo).
+- **Quando recalcula:** ao abrir o app e ao voltar à lista de baralhos, uma vez por dia. Tudo de uma vez entra como um só
+  "Desfazer".
+- **Mudança feita à mão** num limite durante o plano é respeitada: o plano solta aquele limite e não mexe mais nele.
+- **Desligar a extensão** devolve os limites e guarda o plano; ligar de novo retoma.
+- **Nenhum cartão é remarcado nem apagado.** A reta final e as provas por etiqueta usam baralhos filtrados, que são
+  desfeitos sozinhos e devolvem os cartões.
+
+## Extensão "Toque duplo"
+
+`../src/minhas-extensoes/toque-duplo.js`: no estudo, ignora o segundo toque dado no mesmo ponto menos de 0,4 segundo depois de a tela mudar.
+Sem ela, dois toques em "Mostrar Resposta" gravam uma resposta sem você ver o cartão. O teclado não é afetado.

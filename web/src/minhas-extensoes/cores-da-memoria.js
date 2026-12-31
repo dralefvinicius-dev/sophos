@@ -73,6 +73,20 @@ export function montarBusca(busca, baralho) {
     return baralho ? `"deck:${baralho.replace(/["\\*_]/g, "\\$&")}" ${busca}` : busca;
 }
 
+/**
+ * Cartões importados chegam sem a data da última revisão ("lrt"). Numa coleção
+ * nova, o motor calcula 100% de chance para todos eles e a ordem vira sorteio.
+ * cardStats grava a data que falta, a partir do histórico.
+ */
+export async function completarDatas(api, ids) {
+    const escolhidos = new Set(ids.map(String));
+    const linhas = await api.db.all(`select id from cards where type in (2, 3) and data not like '%"lrt"%'`);
+    const faltam = linhas.map(([id]) => String(id)).filter((id) => escolhidos.has(id));
+    for (let i = 0; i < faltam.length; i += 200) {
+        await Promise.all(faltam.slice(i, i + 200).map((id) => api.backend.cardStats({ cid: BigInt(id) }, { alertOnError: false })));
+    }
+}
+
 const PADRAO = { faixa: true, chance: true, baralhos: true, painel: true, botoes: true };
 
 const CSS = `
@@ -265,7 +279,7 @@ export default {
                     await api.dialogs.showInfo("Nenhum cartão se encaixa agora. Ficam de fora os suspensos, os ocultos e os que já estão em outro baralho filtrado.");
                     return;
                 }
-                if (x.ordem === 8) await completarDatas(achados.ids);
+                if (x.ordem === 8) await completarDatas(api, achados.ids);
                 const f = await api.backend.getOrCreateFilteredDeck({ did: existente?.id ?? 0n }, quieto);
                 f.name = NOME_VESPERA;
                 f.config.reschedule = true;
@@ -276,19 +290,6 @@ export default {
                 api.main.moveToState("overview");
             } catch (erro) {
                 await api.dialogs.showWarning(`Não deu para montar: ${api.dialogs.errorMessage(erro)}`);
-            }
-        }
-        /**
-         * Cartões importados chegam sem a data da última revisão ("lrt"). Numa coleção
-         * nova, o motor calcula 100% de chance para todos eles e a ordem vira sorteio.
-         * cardStats grava a data que falta, a partir do histórico.
-         */
-        async function completarDatas(ids) {
-            const escolhidos = new Set(ids.map(String));
-            const linhas = await api.db.all(`select id from cards where type in (2, 3) and data not like '%"lrt"%'`);
-            const faltam = linhas.map(([id]) => String(id)).filter((id) => escolhidos.has(id));
-            for (let i = 0; i < faltam.length; i += 200) {
-                await Promise.all(faltam.slice(i, i + 200).map((id) => api.backend.cardStats({ cid: BigInt(id) }, quieto)));
             }
         }
         api.hooks.mainMenuWillShow.append((secoes) => {

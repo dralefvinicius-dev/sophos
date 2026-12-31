@@ -20,6 +20,20 @@ export const minhasExtensoes: MinhaExtensao[] = [
         load: () => import("./cores-da-memoria.js"),
     },
     {
+        id: "plano-de-estudo",
+        name: "Plano de estudo",
+        description: "Recupera os cartões atrasados em 3, 7 ou 14 dias e divide os cartões novos até a data da prova.",
+        jaLigada: true,
+        load: () => import("./plano-de-estudo.js"),
+    },
+    {
+        id: "toque-duplo",
+        name: "Toque duplo",
+        description: "Ignora o segundo toque apressado no estudo, para não responder um cartão sem ver a resposta.",
+        jaLigada: true,
+        load: () => import("./toque-duplo.js"),
+    },
+    {
         id: "aviso-de-teste",
         name: "Aviso de teste",
         description: "Mostra um aviso ao abrir o app. Serve só para provar que as extensões abrem sem internet.",
