@@ -41,6 +41,13 @@ export const minhasExtensoes: MinhaExtensao[] = [
         load: () => import("./treino.js"),
     },
     {
+        id: "criar-rapido",
+        name: "Criar rápido",
+        description: "Transforma lei, texto, PDF, resposta da IA e imagem em cartões, com revisão antes de salvar, e mostra o artigo depois da resposta. Desligar mantém os cartões criados.",
+        jaLigada: true,
+        load: () => import("./criar.js"),
+    },
+    {
         id: "toque-duplo",
         name: "Toque duplo",
         description: "Ignora o segundo toque apressado no estudo, para não responder um cartão sem ver a resposta.",

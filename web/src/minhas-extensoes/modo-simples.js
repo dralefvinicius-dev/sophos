@@ -275,6 +275,7 @@ export default {
         /** Um jogo terminou ou a sequência foi ligada ou desligada: a tela que estiver aberta se atualiza. */
         ponte.aoTreinar = () => { telas.atualizar(); ajustes.atualizar(); void aoVoltar(); };
         ponte.aoLigarTreino = () => { telas.aoLigarTreino(); void aoVoltar(); };
+        ponte.aoLigarCriar = () => { telas.aoLigarCriar(); void aoVoltar(); };
         api.hooks.deckBrowserDidRender.append(aoVoltar);
         api.hooks.profileDidOpen.append(() => {
             dados = null;
@@ -303,7 +304,7 @@ export default {
         api.setConfigAction(() => void ajustes.abrir());
         api.onUnload(() => {
             rodada++;
-            Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null });
+            Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null, aoLigarCriar: null });
             document.removeEventListener("click", aoBaixar, true);
             document.removeEventListener("visibilitychange", aoVoltarAoApp);
             raiz.style.removeProperty("--ms-letra");

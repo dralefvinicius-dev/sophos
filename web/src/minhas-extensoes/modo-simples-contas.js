@@ -85,6 +85,7 @@ export function textoFalado(html, lado) {
     let t = html.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ");
     const corte = lado === "resposta" ? t.search(/<hr[^>]*id=["']?answer/i) : -1;
     if (corte >= 0) t = t.slice(corte);
+    t = t.replace(/<(?:div class="sophos-fonte"|details class="sophos-artigo")[\s\S]*$/i, " "); // a fonte dos cartões do Criar rápido se lê, não se ouve
     return t.replace(/<(br|\/p|\/div|\/li|hr)[^>]*>/gi, ". ").replace(/<[^>]+>/g, "").replace(/\[anki:[^\]]*\]|\[sound:[^\]]*\]/g, " ").replace(/\[\.\.\.\]/g, " lacuna ")
         .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, " ").replace(/(\s*\.\s*){2,}/g, ". ").replace(/^[\s.]+/, "").trim();
 }

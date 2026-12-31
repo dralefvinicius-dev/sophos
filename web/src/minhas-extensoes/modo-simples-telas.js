@@ -18,7 +18,7 @@ import { desenho, icone } from "./modo-simples-estilo.js";
 const quieto = { alertOnError: false };
 /** As abas do app, na ordem dele, com o nome e o desenho daqui. A de sincronizar fica escondida. */
 const ABAS = [["hoje", "Hoje", "hoje"], ["criar", "Criar", "criar"], ["cartoes", "Cartões"], ["progresso", "Progresso"], ["sinc"], ["mais", "Mais"]];
-const TITULO = { mais: "Mais", baralhos: "Baralhos", treino: "Treino", progresso: "Progresso" };
+const TITULO = { mais: "Mais", baralhos: "Baralhos", treino: "Treino", progresso: "Progresso", criar: "Criar" };
 
 export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, estudar, refazerPerguntas, telaOriginal }) {
     const { backend } = api, raiz = document.documentElement;
@@ -100,7 +100,7 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         if (!tela) return;
         const minha = ++rodada, era = tela.dataset.qual, onde = tela.scrollTop;
         try {
-            const partes = await { mais: telaMais, baralhos: telaBaralhos, treino: ponte.treino?.telaTreino, progresso: () => ponte.treino.telaProgresso({ abrirAjustes: () => void ajustes.abrir() }) }[qual]();
+            const partes = await { mais: telaMais, baralhos: telaBaralhos, treino: ponte.treino?.telaTreino, progresso: () => ponte.treino.telaProgresso({ abrirAjustes: () => void ajustes.abrir() }), criar: () => ponte.criar.telaCriar() }[qual]();
             if (minha !== rodada || !tela) return;
             tela.dataset.qual = qual;
             tela.setAttribute("aria-label", TITULO[qual]);
@@ -163,12 +163,12 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         }
     }
     const desenhosDoApp = new Map();
-    /** Antes do app: Mais, Treino e Progresso abrem as nossas telas, e sair delas por outra aba as fecha. */
+    /** Antes do app: Mais, Treino, Progresso e Criar abrem as nossas telas, e sair delas por outra aba as fecha. */
     function aoTocar(e) {
         const aba = e.target.closest?.("nav.tab-bar .tab");
         if (!aba) return;
         const { ms } = aba.dataset;
-        if (ms === "mais" || (ponte.treino && (ms === "treino" || ms === "progresso"))) {
+        if (ms === "mais" || (ponte.criar && ms === "criar") || (ponte.treino && (ms === "treino" || ms === "progresso"))) {
             e.stopImmediatePropagation();
             e.preventDefault();
             if (qual !== ms || abertas.length) void abrir(ms);
@@ -190,6 +190,12 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         aoLigarTreino() {
             nomear();
             if (!ponte.treino && (qual === "treino" || qual === "progresso")) fechar();
+        },
+        /** O Criar rápido foi ligado, desligado ou mudou alguma coisa. */
+        aoLigarCriar() {
+            if (qual !== "criar") return;
+            if (ponte.criar) void desenhar();
+            else fechar();
         },
         parar() {
             fechar();

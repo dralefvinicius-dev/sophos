@@ -85,6 +85,20 @@ Aba Treino, sequência com folgas, níveis e um Progresso em português. Vem lig
 - **Sequência**: conta o dia com 10 cartões, ou com todos os do dia se forem menos. A cada 6 dias, 1 folga (no máximo 2), usada sozinha. Os dias ganhos ficam guardados, para uma mudança de fuso não os apagar.
 - **Níveis**: cartões revisados, nunca o botão apertado.
 
+## Extensão "Criar rápido"
+
+Transforma lei, PDF, resposta de IA ou imagem em cartões, sempre com revisão antes de salvar. Vem ligada; desligada, a aba Criar volta a abrir o editor, e os cartões já criados continuam funcionando.
+
+- **Leitura da lei** (`criar-lei.js`): separa artigo, parágrafo, inciso, alínea e pena. O que vem riscado do Planalto fica de fora e é contado; se o risco se perdeu na cópia e o mesmo trecho aparece duas vezes, a pessoa escolhe qual vale. O ADCT e os textos aprovados por decreto recomeçam a numeração e não se misturam com a parte principal.
+- **Sugestões** (`criar-sugestoes.js`): lacuna, certo ou errado e pergunta, por regras, sem inteligência artificial nem internet.
+- **PDF** (`criar-pdf.js`): usa o PDF.js da Mozilla (`static/pdf`, licença Apache 2.0) no próprio aparelho. PDF escaneado avisa que não há texto.
+- **Ajuda da IA** (`criar-ia.js`): monta um pedido para copiar e lê a resposta colada. O app não envia nada.
+- **Imagem** (`criar-imagem.js`): usa o tipo "oclusão de imagem" do próprio Anki.
+- **Onde fica** (`criar-guarda.js`): dois tipos de nota, "Sophos: Lacuna" e "Sophos: Pergunta", com campos próprios para a fonte e o texto do artigo. Salvar é uma ação só no Desfazer, e os novos entram no fim da fila. Listas ainda não salvas ficam só no aparelho e não sincronizam.
+- **No estudo** (`criar-fonte.js`): a fonte aparece só depois da resposta, com "Abrir o artigo" e "Corrigir".
+
+Testes: `tests/criar.test.ts`.
+
 ## Extensão "Toque duplo"
 
 `../src/minhas-extensoes/toque-duplo.js`: no estudo, ignora o segundo toque dado no mesmo ponto menos de 0,4 segundo depois de a tela mudar.

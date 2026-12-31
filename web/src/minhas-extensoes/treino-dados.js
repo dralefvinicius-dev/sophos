@@ -31,7 +31,11 @@ function ler(no) {
     })(no);
     return { t: t.replace(/\[\[type:[^\]]*\]\]|\[anki:[^\]]*\]|\[sound:[^\]]*\]/g, " ").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n"), img };
 }
-const pagina = (html) => new DOMParser().parseFromString(html, "text/html");
+const pagina = (html) => {
+    const p = new DOMParser().parseFromString(html, "text/html");
+    p.querySelectorAll(".sophos-fonte, .sophos-artigo, .sophos-nota").forEach((x) => x.remove()); // a fonte e o comentário não são a resposta
+    return p;
+};
 
 /** Pergunta e resposta de um cartão já montado, ou null se ele não serve para jogo (fórmula, só áudio, imagem com partes tapadas). */
 export function separar(frente, verso) {

@@ -1,0 +1,3 @@
+PDF.js 6.5.438, da Mozilla (https://mozilla.github.io/pdf.js), licença Apache 2.0.
+São os arquivos legacy/build/pdf.min.mjs e pdf.worker.min.mjs do pacote pdfjs-dist, sem alteração.
+O app usa só a leitura de texto, no próprio aparelho.

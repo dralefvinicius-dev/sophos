@@ -6,7 +6,7 @@
  */
 import { themeSetting } from "$web/app/theme";
 
-import { botao, h, plural, semAtalhos, ponte } from "./comum.js";
+import { avisar, botao, h, plural, semAtalhos, ponte } from "./comum.js";
 import { comNovos, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
@@ -40,7 +40,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
     function gravar(id, mudancas, lembrarAntes = true) {
         fila = fila.then(() => salvar(id, mudancas, { lembrarAntes })).catch(async (erro) => {
             console.error(erro);
-            await api.dialogs.showWarning(`Não deu para salvar: ${api.dialogs.errorMessage(erro)}`);
+            avisar("Não deu para salvar", api.dialogs.errorMessage(erro));
         });
         return fila;
     }
@@ -90,7 +90,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             await aplicar({ id, novo: true, lembrarAntes: true, mudancas: { desiredRetention: lembrar } });
         } catch (erro) {
             console.error("Modo simples:", erro);
-            await api.dialogs.showWarning(`Não deu para ligar: ${api.dialogs.errorMessage(erro)}`);
+            avisar("Não deu para ligar", api.dialogs.errorMessage(erro));
         }
         await atualizar();
     }

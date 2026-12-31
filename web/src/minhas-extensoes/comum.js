@@ -97,7 +97,7 @@ export function criarFolha(telaMudou, classe = "") {
             ...conteudo.flat().filter(Boolean),
         ];
         if (!folha) {
-            folha = h("dialog", { class: `pe pe-folha ${classe}`, onkeydown: semAtalhos, onclick: (e) => { if (e.target === folha) fechar(); }, /* sem devolver false: isso cancelaria as chaves de dentro */ onclose: () => { folha?.remove(); folha = null; } });
+            folha = h("dialog", { class: `pe pe-folha ${classe}`, onkeydown: semAtalhos, onclick: (e) => { if (e.target === folha) fechar(); }, /* sem devolver false: isso cancelaria as chaves de dentro */ onclose: () => { if (folha?.open) return; /* já foi aberta de novo */ folha?.remove(); folha = null; } });
             document.body.append(folha);
         }
         folha.replaceChildren(...nova);
@@ -110,5 +110,11 @@ export function criarFolha(telaMudou, classe = "") {
     return { abrir, fechar };
 }
 
-/** O que uma extensão oferece à outra. O Plano de estudo, as Cores da Memória e o Treino preenchem; o Modo simples usa. */
-export const ponte = { provas: [], verProva: null, novaProva: null, aoMudar: null, vespera: null, treino: null, aoLigarTreino: null, aoTreinar: null, estudarCartoes: null };
+/** Um aviso por cima de qualquer tela nossa. Os do app ficam atrás delas, onde ninguém vê. */
+export function avisar(titulo, texto) {
+    const f = criarFolha(() => {});
+    f.abrir(titulo, h("p", { class: "pe-s", style: "margin:-6px 4px 0;font-size:.95rem", role: "alert" }, texto), h("div", { class: "pe-pilha" }, botao("Entendi", f.fechar)));
+}
+
+/** O que uma extensão oferece à outra. O Plano de estudo, as Cores da Memória, o Treino e o Criar rápido preenchem; o Modo simples usa. */
+export const ponte = { provas: [], verProva: null, novaProva: null, aoMudar: null, vespera: null, treino: null, aoLigarTreino: null, aoTreinar: null, estudarCartoes: null, criar: null, aoLigarCriar: null };

@@ -26,6 +26,12 @@ const DESENHOS = {
     barras: '<path d="M5 20v-8M12 20V4M19 20v-12" stroke-width="2.600"/>',
     hoje: '<rect x="4" y="5" width="16" height="15.500" rx="3.500"/><path d="M4 10h16M8 2.800V6.500M16 2.800V6.500"/>',
     criar: '<path d="M12 4H8a4 4 0 0 0-4 4v8a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4v-4"/><path d="m10 14 .7-3L18 3.700a1.600 1.600 0 0 1 2.300 2.300L13 13.300z"/>',
+    texto: '<path d="M5 6.500h14M5 12h14M5 17.500h8"/>',
+    doc: '<path d="M13.500 3.500H7.500a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8.500zM13.500 3.500v5h5"/>',
+    brilho: '<path d="M10.500 4.500l1.700 4.800 4.800 1.700-4.800 1.700-1.700 4.800-1.700-4.800L4 11l4.800-1.700zM18 15.500v4M16 17.500h4"/>',
+    imagem: '<rect x="4" y="4.500" width="16" height="15" rx="3"/><circle cx="9.200" cy="9.500" r="1.500"/><path d="m5 17 4.500-4 3 2.500 3-3 4 3.500"/>',
+    soma: '<path d="M12 5.500v13M5.500 12h13"/>',
+    alerta: '<path d="M12 4.500 3.500 19h17zM12 10v4.200M12 16.700h.01"/>',
     volta: '<path d="m15 5-7 7 7 7" stroke-width="2.400"/>',
 };
 export const desenho = (nome) => DESENHOS[nome];
@@ -79,7 +85,7 @@ ${BARRA} .tab { position:relative; min-height:52px; margin:4px 0; border-radius:
 ${BARRA} .tab .label { font-size:10px; font-weight:600; letter-spacing:-.15px; }
 ${BARRA} .tab .label { font-size:0; letter-spacing:0; } ${BARRA} .tab .label::after { font-size:11px; font-weight:600; letter-spacing:-.1px; } ${[["hoje", "Hoje"], ["treino", "Treino"], ["criar", "Criar"], ["cartoes", "Cartões"], ["progresso", "Progresso"], ["mais", "Mais"]].map(([id, t]) => `${BARRA} .tab[data-ms="${id}"] .label::after { content:"${t}"; }`).join(" ")} html.ms-com-treino[data-layout="phone"] nav.tab-bar .tab[data-ms="cartoes"] { display:none; }
 ${BARRA} .tab.sync { display:none; } ${BARRA}::after { content:""; position:absolute; inset:auto 0 100%; height:22px; background:linear-gradient(transparent, var(--ms-fundo)); pointer-events:none; }
-html.ms-aba-aberta .app > .main { display:none; } html[data-ms-aba][data-layout="phone"] nav.tab-bar .tab[aria-current="page"] { background:none; color:var(--fg); } ${["mais", "treino", "progresso"].map((x) => `html.ms-on[data-ms-aba="${x}"][data-layout="phone"] nav.tab-bar .tab[data-ms="${x}"]`).join(", ")}, html.ms-com-treino:not([data-ms-aba])[data-layout="phone"] nav.tab-bar:has(.tab[data-ms="cartoes"][aria-current="page"]) .tab[data-ms="mais"] { background:rgba(120,120,128,.15); color:var(--ms-tinta); }
+html.ms-aba-aberta .app > .main { display:none; } html[data-ms-aba][data-layout="phone"] nav.tab-bar .tab[aria-current="page"] { background:none; color:var(--fg); } ${["mais", "treino", "progresso", "criar"].map((x) => `html.ms-on[data-ms-aba="${x}"][data-layout="phone"] nav.tab-bar .tab[data-ms="${x}"]`).join(", ")}, html.ms-com-treino:not([data-ms-aba])[data-layout="phone"] nav.tab-bar:has(.tab[data-ms="cartoes"][aria-current="page"]) .tab[data-ms="mais"] { background:rgba(120,120,128,.15); color:var(--ms-tinta); }
 
 /* Mais e Baralhos */
 .ms-aba { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:max(12px, env(safe-area-inset-top)) 16px 28px; -webkit-user-select:none; user-select:none; }
