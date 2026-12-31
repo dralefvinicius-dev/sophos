@@ -35,7 +35,14 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
 
     // --- a sessão: um baralho depois do outro, sem juntar nem mover cartões
     const novaSessao = (dados) => ({ ini: Date.now(), feitos: 0, desfaz: 0, noBaralho: 0, vazios: new Set(), restoFora: 0, pilha: [], ...dados });
-    const esconder = (sim) => raiz.classList.toggle("ms-trocando", sim);
+    /** Entre um baralho e outro (e no segundo em que o cartão carrega), a tela já tem a forma do estudo, em vez de ficar vazia. */
+    const veu = h("div", { class: "pe ms-veu", "aria-hidden": "true" }, h("div", { class: "ms-cima" }, h("i", { class: "ms-rd" }), h("div", { class: "ms-meio" }, h("div", { class: "ms-pr" })), h("i", { class: "ms-rd" }), h("i", { class: "ms-rd" })),
+        h("div", { class: "ms-veu-meio" }, h("i"), h("i"), h("i")), h("div", { class: "ms-veu-pe" }));
+    document.body.append(veu);
+    const esconder = (sim, semCartao = false) => {
+        raiz.classList.toggle("ms-trocando", sim);
+        veu.classList.toggle("ms-sem", semCartao);
+    };
     const estudando = () => !!document.querySelector(".reviewer");
 
     async function pendencias() {
@@ -150,10 +157,12 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     function andamento() {
         const resto = [...document.querySelectorAll(".reviewer-bar .show-answer .stattxt span")].reduce((t, x) => t + (Number(x.textContent) || 0), 0);
         if (document.querySelector(".reviewer-bar .show-answer")) sessao.resto = resto;
-        const total = sessao.feitos + (sessao.resto ?? 0) + sessao.restoFora, tempo = sessao.tipo === "cinco" ? Math.min(1, (Date.now() - sessao.ini) / CINCO) : 0;
+        // o cartão que volta hoje continua na conta: por isso é "faltam", e não "2 de 21"
+        const voltam = Number(document.querySelector(".reviewer-bar .show-answer .stattxt .learn-count")?.textContent) || 0, faltam = (sessao.resto ?? 0) + sessao.restoFora;
+        const total = sessao.feitos + faltam, tempo = sessao.tipo === "cinco" ? Math.min(1, (Date.now() - sessao.ini) / CINCO) : 0;
         barra.style.width = `${sessao.tipo === "cinco" ? Math.max(3, tempo * 100) : total ? Math.max(2, (sessao.feitos / total) * 100) : 0}%`;
         nome.textContent = sessao.baralho ? `${sessao.baralho}, ` : "";
-        numero.textContent = sessao.tipo === "cinco" ? `cartão ${n(sessao.feitos + 1)}` : `${n(sessao.feitos + 1)} de ${n(total)}`;
+        numero.textContent = sessao.tipo === "cinco" ? `cartão ${n(sessao.feitos + 1)}` : `${faltam === 1 ? "falta" : "faltam"} ${n(faltam)}${voltam && voltam < faltam ? `, ${n(voltam)} já ${voltam === 1 ? "visto" : "vistos"}` : ""}`;
         desfazer.disabled = !sessao.desfaz;
     }
     const grande = (texto, ease, classe) => {
@@ -162,6 +171,16 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     };
     const existe = (ease) => !!document.querySelector(`.reviewer-bar .ease${ease}`);
 
+    /** As barras de cima e de baixo ficam da cor do cartão, se ela combinar com o tema: a tela vira uma peça só. */
+    function pintarComoCartao() {
+        let cor = "";
+        try {
+            const d = document.querySelector(".reviewer iframe")?.contentDocument, [r, g, b, a = 1] = getComputedStyle(d.body).backgroundColor.match(/[\d.]+/g).map(Number);
+            const luz = (0.299 * r + 0.587 * g + 0.114 * b) / 255, escuro = raiz.classList.contains("night-mode");
+            if (a === 1 && (escuro ? luz < 0.2 : luz > 0.85)) cor = `rgb(${r}, ${g}, ${b})`;
+        } catch { /* sem cor própria, fica a do app */ }
+        raiz.style.setProperty("--ms-cartao", cor || "var(--canvas)");
+    }
     async function aoMostrarPergunta() {
         if (!estudando()) return;
         if (!sessao) sessao = novaSessao({ tipo: "baralho", nome: "", fila: [String((await backend.getCurrentDeck({}, quieto)).id)] });
@@ -173,6 +192,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         if (casa) sessao.baralho = (await backend.getDeck({ did: casa }, quieto)).name.split("::").at(-1);
         if (api.reviewer.card !== card || !sessao) return;
         await Promise.resolve();
+        pintarComoCartao();
         acoes.dataset.botoes = "1";
         acoes.replaceChildren(h("button", { type: "button", class: "pe-bt", onclick: () => void api.reviewer.getTypedAnswer() }, "Mostrar resposta"));
         andamento();
@@ -219,7 +239,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         const terminando = sessao?.terminando;
         window.speechSynthesis?.cancel();
         largar();
-        esconder(!!terminando);
+        esconder(!!terminando, !!terminando);
         telaMudou();
         api.main.moveToState("deckBrowser");
     }
@@ -227,7 +247,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         const s = sessao;
         if (!s || s.terminando) return;
         s.terminando = true;
-        esconder(true);
+        esconder(true, true);
         sair();
         try {
             if (s.filtro) {
@@ -323,9 +343,11 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
             esconder(false);
             fim?.close();
             cima.remove();
+            veu.remove();
             acoes.remove();
             document.querySelector(".reviewer-bar")?.classList.remove("ms-tem");
             raiz.classList.remove("ms-estudo");
+            raiz.style.removeProperty("--ms-cartao");
         },
     };
 }

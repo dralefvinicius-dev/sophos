@@ -1,0 +1,170 @@
+/*
+ * Modo simples: as abas de baixo e as telas "Mais" e "Baralhos".
+ * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
+ *
+ * A barra continua sendo a do app: aqui só mudam os nomes, some a aba Sincronizar (que vira
+ * "Cópia na nuvem" em Mais) e o toque em Mais abre esta tela em vez do menu técnico, que
+ * continua inteiro em "Ferramentas do Anki".
+ */
+import { showMainMenu } from "$web/app/mainmenu";
+import { addDeckDialog, removeDecksWithTooltip, renameDeckDialog } from "$web/app/decks";
+import { onSync, syncAuth, syncState } from "$web/app/sync";
+import { windows } from "$web/app/windows";
+
+import { botao, cartoes, h, n, plural, ponte } from "./comum.js";
+import { OBJETIVOS, quando } from "./modo-simples-contas.js";
+import { icone } from "./modo-simples-estilo.js";
+
+const quieto = { alertOnError: false };
+const NOMES = ["Hoje", "Criar", "Cartões", "Progresso", "", "Mais"];
+
+export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, estudar, refazerPerguntas, telaOriginal }) {
+    const { backend } = api, raiz = document.documentElement;
+    let tela = null, qual = null, daHoje = false, apagou = false, rodada = 0, abertas = [], sinc = {};
+    const paradas = [windows.subscribe((l) => { abertas = l; }), syncState.subscribe((s) => { sinc = s; if (qual === "mais") void desenhar(); })];
+
+    const linha = (desenho, texto, nota, onclick, extra) => h("button", { type: "button", class: "pe-rw", onclick }, desenho && h("span", { class: "ms-ic" }, icone(desenho)),
+        h("span", { class: "pe-g" }, texto, nota && h("small", null, nota)), extra, h("span", { class: "pe-seta", "aria-hidden": "true" }, "›"));
+    const cabeca = (titulo, voltar, direita) => h("header", { class: "ms-cab" }, voltar && h("button", { type: "button", class: "ms-rd", "aria-label": "Voltar", onclick: voltar }, icone("volta")), h("h1", { tabindex: "-1" }, titulo), direita);
+
+    /** Fecha as janelas das outras abas. A de criar pergunta antes se houver texto; se a pessoa ficar, para aqui. */
+    async function fecharJanelas() {
+        for (const w of [...abertas].reverse()) {
+            await w.handle.requestClose();
+            if (abertas.some((x) => x.id === w.id)) return false;
+        }
+        return true;
+    }
+
+    // --- Mais
+    async function telaMais() {
+        const foto = await fotografar(), cfg = ler(), objetivo = OBJETIVOS.find((o) => o.id === cfg.inicio?.objetivo), agora = Date.now();
+        const naNuvem = !syncAuth() ? "Entre na conta do AnkiWeb para guardar uma cópia" : !foto.nuvem ? "Os cartões ainda não foram enviados" : `Última: ${quando(foto.nuvem, agora)}`;
+        const falta = foto.total > 0 && syncAuth() && (!foto.nuvem || sinc.required === "normal" || sinc.required === "full");
+        return [
+            cabeca("Mais"),
+            h("div", { class: "pe-ls" },
+                linha("livro", "Baralhos", "Abrir, renomear, criar e apagar", () => void abrir("baralhos")),
+                linha("trazer", "Importar arquivo", "Cartões do Anki ou de outro app", () => void api.actions.onImport()),
+                ponte.vespera && linha("alvo", "Véspera da prova", "Monta uma revisão do que você mais erra", () => ponte.vespera())),
+            h("div", { class: "pe-hd" }, "Seu estudo"),
+            h("div", { class: "pe-ls" },
+                linha("fogo", "Objetivo e tempo por dia", objetivo ? `${objetivo.nome}, ${cfg.inicio.minutos} minutos` : "Ainda não respondido", () => void refazerPerguntas()),
+                linha("cog", "Ajustes", "Cartões novos, botões, dias leves e tema", () => void ajustes.abrir())),
+            h("div", { class: "pe-hd" }, "Cópia dos seus cartões"),
+            h("div", { class: "pe-ls" },
+                linha("nuvem", "Cópia na nuvem", naNuvem, () => void onSync(), falta && h("span", { class: "pe-pd am" }, "Enviar")),
+                linha("caixa", "Salvar cópia no aparelho", cfg.copia ? `Última: ${quando(cfg.copia, agora)}` : "Um arquivo com a coleção inteira", () => void api.actions.onExport())),
+            h("div", { class: "pe-hd" }, "Anki"),
+            h("div", { class: "pe-ls" }, linha("grade", "Ferramentas do Anki", "Todos os menus do Anki, extensões e perfis", (e) => showMainMenu(e.currentTarget, { title: "Ferramentas do Anki" }))),
+        ];
+    }
+
+    // --- Baralhos
+    const caminho = (nome) => nome.split("::").at(-1);
+    function opcoes(b, nome) {
+        const acao = (desenho, texto, fn, classe = "") => h("button", { type: "button", class: `pe-rw ${classe}`, onclick: () => { folha.fechar(); void fn(); } }, h("span", { class: "ms-ic" }, icone(desenho)), h("span", { class: "pe-g" }, texto));
+        const did = BigInt(b.did);
+        folha.abrir(b.nome, h("p", { class: "pe-s", style: "margin:-6px 4px 14px" }, b.total ? `${cartoes(b.total)}, ${n(b.vistos)} já ${b.vistos === 1 ? "visto" : "vistos"}` : "Sem cartões"),
+            h("div", { class: "pe-ls" },
+                b.falta > 0 && acao("ok", `Estudar agora (${cartoes(b.falta)})`, () => { fechar(); estudar(b); }),
+                !b.filtrado && acao("mais", "Criar cartão neste baralho", () => { fechar(); api.actions.openAddCards({ deckId: did }); }),
+                acao("lap", "Renomear", () => renameDeckDialog(did).then(desenhar)),
+                acao("cog", "Opções do Anki", () => api.actions.openDeckOptions(did)),
+                acao("trazer", "Exportar", () => api.actions.onExport({ deckId: did }))),
+            h("div", { class: "pe-ls", style: "margin-top:12px" }, acao("x", "Apagar baralho", async () => {
+                const aviso = b.filtrado ? "Os cartões voltam para os baralhos deles." : b.total ? `${b.total === 1 ? "O cartão dele também será apagado" : `Os ${cartoes(b.total)} dele também serão apagados`}. Dá para desfazer logo depois.` : "Ele está vazio.";
+                if (!(await api.dialogs.askUser(`Apagar "${b.nome}"?\n\n${aviso}`, { yes: "Apagar", no: "Cancelar", danger: true, defaultNo: true }))) return;
+                await removeDecksWithTooltip([did], nome);
+                apagou = true;
+                await desenhar();
+            }, "ms-perigo")));
+    }
+    async function telaBaralhos() {
+        const foto = await fotografar();
+        const item = (b, nivel, nome) => [h("div", { class: "ms-br", style: `--nivel:${nivel}` }, linha(null, b.nome, b.filtrado ? "Baralho temporário" : b.total ? `${cartoes(b.total)}, ${n(b.vistos)} já ${b.vistos === 1 ? "visto" : "vistos"}` : "Sem cartões", () => opcoes(b, nome), h("span", { class: "pe-v" }, b.falta ? `${n(b.falta)} hoje` : ""))),
+            ...b.filhos.flatMap((f) => item(f, nivel + 1, `${nome}::${f.nome}`))];
+        return [
+            cabeca("Baralhos", () => (daHoje ? fechar() : void abrir("mais"))),
+            h("div", { class: "pe-ls" }, foto.baralhos.length ? foto.baralhos.flatMap((b) => item(b, 0, b.nome)) : h("p", { class: "pe-s", style: "padding:18px 16px" }, "Nenhum baralho ainda.")),
+            apagou && h("p", { class: "pe-aviso ms-desfaz" }, h("span", null, "Baralho apagado."), h("button", { type: "button", onclick: () => { apagou = false; void api.main.undoAction().then(desenhar); } }, "Desfazer")),
+            h("div", { class: "pe-pilha" }, botao("Novo baralho", () => void addDeckDialog().then(() => { apagou = false; return desenhar(); }), "q")),
+            h("button", { type: "button", class: "ms-link", onclick: () => { fechar(); telaOriginal(); } }, "Ver a lista original do Anki"),
+        ];
+    }
+
+    async function desenhar() {
+        if (!tela) return;
+        const minha = ++rodada, era = tela.dataset.qual, onde = tela.scrollTop;
+        try {
+            const partes = await (qual === "mais" ? telaMais() : telaBaralhos());
+            if (minha !== rodada || !tela) return;
+            tela.dataset.qual = qual;
+            tela.setAttribute("aria-label", qual === "mais" ? "Mais" : "Baralhos");
+            tela.replaceChildren(...partes.filter(Boolean));
+            tela.scrollTop = era === qual ? onde : 0;
+            if (era !== qual) tela.querySelector("h1").focus({ preventScroll: true });
+        } catch (erro) {
+            console.error("Modo simples:", erro);
+        }
+    }
+    async function abrir(nome, { deHoje = false } = {}) {
+        if (!(await fecharJanelas())) return;
+        telaMudou();
+        qual = nome;
+        apagou = false;
+        daHoje = deHoje;
+        if (!tela) {
+            tela = h("section", { class: "pe ms-aba" });
+            (document.querySelector(".app .main") ?? document.body).after(tela);
+        }
+        raiz.classList.add("ms-aba-aberta");
+        raiz.classList.toggle("ms-em-mais", !deHoje);
+        await desenhar();
+    }
+    function fechar() {
+        if (!tela) return;
+        telaMudou();
+        rodada++;
+        qual = null;
+        tela.remove();
+        tela = null;
+        raiz.classList.remove("ms-aba-aberta", "ms-em-mais");
+    }
+
+    // --- a barra de baixo
+    function nomear() {
+        document.querySelectorAll("nav.tab-bar .tab").forEach((b, i) => { if (NOMES[i]) b.setAttribute("aria-label", NOMES[i]); });
+    }
+    /** Antes do app: "Mais" abre a nossa tela, e sair dela por outra aba a fecha. */
+    function aoTocar(e) {
+        const aba = e.target.closest?.("nav.tab-bar .tab");
+        if (!aba) return;
+        const lista = [...aba.parentNode.querySelectorAll(".tab")], i = lista.indexOf(aba);
+        if (i === lista.length - 1) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            if (qual !== "mais") void abrir("mais");
+        } else {
+            fechar();
+        }
+    }
+    document.addEventListener("click", aoTocar, true);
+    const vigia = new MutationObserver(nomear);
+    const app = document.querySelector(".app");
+    if (app) vigia.observe(app, { childList: true });
+    nomear();
+    api.hooks.stateDidChange.append((novo) => { if (novo !== "deckBrowser") fechar(); });
+    api.hooks.deckBrowserDidRender.append(() => { nomear(); if (qual) void desenhar(); });
+
+    return {
+        abrir, fechar, atualizar: () => void desenhar(), aberta: () => !!qual,
+        parar() {
+            fechar();
+            vigia.disconnect();
+            document.removeEventListener("click", aoTocar, true);
+            document.querySelectorAll("nav.tab-bar .tab").forEach((b) => b.removeAttribute("aria-label"));
+            for (const f of paradas) f();
+        },
+    };
+}

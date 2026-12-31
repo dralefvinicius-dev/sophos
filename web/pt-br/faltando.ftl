@@ -76,3 +76,51 @@ preferences-updates = Atualizações
 preferences-check-for-addon-updates = Procurar atualizações das extensões
 preferences-experimental-features-tab = Experimentos
 qt-misc-downloading-update = Baixando atualização: { $count } MB de { $total } MB
+# Daqui para baixo: textos que já tinham tradução oficial, mas confusa ou com erro.
+browsing-sort-field = Pergunta
+decks-get-shared = Baixar baralhos prontos
+decks-new-deck-name = Nome do baralho
+help-ok = OK
+statistics-average-over-period = Média contando todos os dias
+statistics-daily-load = Carga por dia
+statistics-due-tomorrow = Para amanhã
+statistics-no-data = Ainda sem dados
+statistics-range-1-year-history = Último ano
+statistics-range-all-history = Desde o começo
+statistics-range-collection = Todos os cartões
+statistics-range-deck = Só este baralho
+statistics-today-no-cards = Você ainda não estudou hoje.
+statistics-today-no-mature-cards = Nenhum cartão maduro hoje (os que já voltam depois de 21 dias).
+statistics-today-again-count = Erros:
+statistics-today-type-counts = Novos: { $learnCount }, revisões: { $reviewCount }, reaprendidos: { $relearnCount }, extras: { $filteredCount }
+statistics-today-correct-mature = Acertos nos cartões maduros: { $correct } de { $total } ({ $percent }%)
+statistics-true-retention-title = Quanto você lembra
+statistics-true-retention-subtitle = Acertos nas revisões, sem contar os cartões do mesmo dia.
+statistics-counts-title = Seus cartões
+statistics-counts-separate-suspended-buried-cards = Mostrar suspensos e ocultos
+statistics-studied-today =
+    Você estudou { statistics-cards } { $unit ->
+        [seconds] { statistics-in-time-span-seconds }
+        [minutes] { statistics-in-time-span-minutes }
+        [hours] { statistics-in-time-span-hours }
+        [days] { statistics-in-time-span-days }
+        [months] { statistics-in-time-span-months }
+       *[years] { statistics-in-time-span-years }
+    } hoje ({ $secs-per-card }s por cartão)
+sync-account-required =
+    <h1>Cópia na nuvem</h1>
+    <p>Entre na sua conta do AnkiWeb, o serviço gratuito do Anki. Ela guarda uma cópia dos seus cartões e leva tudo para outros aparelhos.</p>
+    <p><a href="{ $link }">Criar uma conta grátis</a></p>
+sync-ankiweb-id-label = E-mail da conta
+sync-password-label = Senha
+sync-confirm-empty-download = Este aparelho ainda não tem cartões. Baixar os que estão na sua conta do AnkiWeb?
+sync-confirm-empty-upload =
+    Sua conta do AnkiWeb está vazia. Enviar para lá os cartões deste aparelho?
+    
+    Nada é apagado daqui.
+sync-conflict-explanation2 =
+    Os cartões deste aparelho e os da sua conta do AnkiWeb estão diferentes. Escolha qual versão fica.
+    
+    { sync-upload-to-ankiweb }: fica a versão deste aparelho, e a da conta é substituída.
+    
+    { sync-download-from-ankiweb }: fica a versão da conta, e o que você estudou aqui desde a última cópia se perde.

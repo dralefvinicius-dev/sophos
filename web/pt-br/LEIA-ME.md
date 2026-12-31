@@ -44,19 +44,31 @@ limites) e `plano-de-estudo.js` (as telas). Testes das contas: `bun test tests/p
 
 Fica em `../src/minhas-extensoes/`: `modo-simples.js` (tela Hoje e liga/desliga), `modo-simples-estudo.js` (estudo, arrastar,
 5 minutos e tela do fim), `modo-simples-ajustes.js`, `modo-simples-contas.js` (as contas, sem tela) e
-`modo-simples-estilo.js`. Testes das contas: `bun test tests/modo-simples-contas.test.ts`, dentro de `web`.
+`modo-simples-estilo.js`. As telas Mais e Baralhos ficam em `modo-simples-telas.js`; o visual de Criar, Cartões, Progresso,
+avisos e menus fica em `modo-simples-janelas.js` e `modo-simples-janelas-estilo.js`. Testes das contas: `bun test tests`,
+dentro de `web`.
 
 - **Telas originais:** só ficam escondidas por CSS, com classes no `<html>` (`ms-on`, `ms-lista`, `ms-estudo`,
-  `ms-trocando`). "Gerenciar" mostra a lista original; desligar a extensão tira as classes e o que foi acrescentado.
-- **Estudar agora:** passa por um baralho de cada vez, sem mover cartões. "Errei" grava De novo e "Acertei" grava Bom.
+  `ms-trocando`). Desligar a extensão tira as classes e o que foi acrescentado, e devolve as 6 abas originais.
+- **Cinco abas (só no celular):** Hoje, Criar, Cartões, Progresso e Mais. O menu original inteiro continua em Mais,
+  "Ferramentas do Anki", e a lista original em Baralhos, "Ver a lista original do Anki". Sincronizar virou "Cópia na nuvem".
+- **Progresso:** abre em todos os cartões e esconde os gráficos ainda sem dados. **Cartões:** abre com todos, não com o
+  baralho atual. O baralho atual deixa de ser o "Padrão" quando ele está vazio.
+- **Estudar agora:** passa por um baralho de cada vez, sem mover cartões. Mostra os 4 botões do Anki; nos Ajustes
+  dá para usar 2, em que "Errei" grava De novo e "Acertei" grava Bom.
 - **Só tenho 5 minutos:** usa um baralho filtrado temporário, apagado no fim, ao sair ou na próxima abertura do app. O que
   foi respondido nele é somado ao dia do baralho de origem (`updateStats`), senão o limite do dia não diminuiria.
 - **Arrastar:** um script dentro do cartão avisa o app por `pycmd("sophos:arrastar:N")`. Só vale com a resposta à vista.
 - **Ajustes:** gravam no preset do baralho atual, com os valores de antes guardados para "Voltar aos valores de antes". O
-  FSRS nunca é ligado sozinho.
+  FSRS fica sempre ligado e otimizado (`cuidarDoMotor`), a não ser que a chave "Motor do Anki" seja desligada.
+- **Otimização do FSRS:** é a do próprio motor (`updateDeckConfigs`, modo 2), feita ao abrir a tela Hoje, com pelo menos 300
+  revisões e uma vez por mês, como o manual do Anki recomenda. Ele só troca os parâmetros se os novos preverem melhor o
+  histórico. Nenhum cartão é remarcado (`fsrsReschedule: false`).
 - **Letra maior e centralizada:** só nos cartões com o estilo de fábrica do Anki. Cartão personalizado não muda.
-- **Primeiro uso** (`modo-simples-inicio.js`): uma pergunta por tela, só com a coleção vazia; depois, pelos Ajustes. Grava no
-  último botão: novos por dia, revisões e, só na coleção vazia, retenção de 90% e FSRS ligado. Usa o preset "Padrão" (nº 1)
+- **Primeiro uso** (`modo-simples-inicio.js`): uma pergunta por tela. Abre sozinho uma vez, com a coleção vazia ou logo
+  depois de importar; depois, pelo cartão "Monte o seu plano" ou pelos Ajustes. Grava no último botão: novos por dia,
+  revisões e, para quem ainda não tem histórico, retenção de 90% e FSRS ligado. Quem já estuda há mais de 30 dias ou tem
+  mais de 1.000 respostas (`veterano`) não é interrompido. Usa o preset "Padrão" (nº 1)
   em vez de criar outro, porque é ele que todo baralho novo recebe. Fica no lugar das boas-vindas originais, e o aviso de
   armazenamento aparece depois das perguntas.
 - **Tempo por dia:** 9 s por cartão (ou a média da pessoa) e 11 respostas por cartão novo. O limite do Anki é por baralho:

@@ -3,19 +3,22 @@
  * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
  *
  * Tela Hoje com um botão principal, estudo em tela cheia e Ajustes com cinco opções.
- * As telas originais do Anki não são alteradas: ficam escondidas enquanto a extensão está
- * ligada e continuam a um toque ("Gerenciar", "Opções avançadas"). Desligar devolve tudo.
+ * As telas originais do Anki não são alteradas: ficam escondidas ou ganham outro estilo
+ * enquanto a extensão está ligada, e continuam a um toque (em "Mais"). Desligar devolve tudo.
  */
 import { botao, cartoes, criarFolha, CSS_COMUM, dias, h, n, ponte } from "./comum.js";
 import { getMeta, setMeta } from "$web/app/profiles";
 import { requestPersistentStorage, STORAGE_WARNING } from "$web/app/pwa";
 import { onSync, syncAuth } from "$web/app/sync";
+import { windows } from "$web/app/windows";
 
 import { criarAjustes } from "./modo-simples-ajustes.js";
 import * as contas from "./modo-simples-contas.js";
 import { criarEstudo } from "./modo-simples-estudo.js";
 import { comLetra, CSS, icone } from "./modo-simples-estilo.js";
 import { criarInicio } from "./modo-simples-inicio.js";
+import { criarJanelas } from "./modo-simples-janelas.js";
+import { criarTelas } from "./modo-simples-telas.js";
 import { dataDeHoje, diasEntre } from "./plano-contas.js";
 import { vigiarToqueDuplo } from "./toque-duplo.js";
 
@@ -43,27 +46,33 @@ export default {
         const aoVoltarAoApp = () => document.visibilityState === "visible" && medirLetra();
         document.addEventListener("visibilitychange", aoVoltarAoApp);
         const guarda = vigiarToqueDuplo(), { telaMudou } = guarda;
-        const ler = () => ({ botoes: 2, ...api.getConfig({}) });
+        /** Os quatro botões do Anki, a não ser que a pessoa tenha escolhido dois nos Ajustes. */
+        const ler = () => {
+            const c = { motor: true, ...api.getConfig({}) };
+            return { ...c, botoes: c.escolheuBotoes ? c.botoes : 4 };
+        };
         const guardar = (mudancas) => api.setConfig({ ...ler(), ...mudancas });
         const folha = criarFolha(telaMudou);
         const topo = h("section", { class: "pe ms-topo", "aria-label": "Hoje" }), lista = h("section", { class: "pe ms-baralhos", "aria-label": "Baralhos" });
         const abertos = new Set();
-        let dados = null, rodada = 0, perguntou = false;
+        let dados = null, rodada = 0, perguntou = null;
 
         /** Uma leitura da coleção para a tela Hoje. Nada é gravado. */
         async function fotografar() {
             const tempo = await backend.schedTimingToday({}, quieto), viraEm = Number(tempo.nextDayAt);
-            const [arvore, porBaralho, estudo, dia, col] = await Promise.all([
+            const [arvore, porBaralho, estudo, dia, col, passado] = await Promise.all([
                 backend.deckTree({ now: BigInt(Math.floor(Date.now() / 1000)) }, quieto),
                 db.all("select case when odid then odid else did end d, count(*), sum(type<>0) from cards group by d"),
                 db.first("select sum(t), count(*) from (select sum(time) t from revlog where id>?2 and ease>0 group by cid, cast((?1 - id/1000)/86400 as int))", viraEm, (viraEm - 30 * 86400) * 1000),
                 db.all("select distinct cast((?1 - id/1000)/86400 as int) from revlog where ease>0", viraEm),
                 db.first("select ls from col"),
+                db.first("select count(*), min(id), sum(type=1 and ease>0) from revlog"),
             ]);
             const cont = new Map(porBaralho.map(([d, total, vistos]) => [String(d), { total, vistos }])), todos = contas.baralhos(arvore, cont);
             return {
                 hoje: tempo.daysElapsed, hojeISO: dataDeHoje(viraEm), viraEm, baralhos: todos, soma: contas.somarHoje(todos), segundos: contas.ritmo(estudo?.[0] ?? 0, estudo?.[1] ?? 0),
                 sequencia: contas.sequencia(dia.map(([d]) => d)), total: porBaralho.reduce((t, [, k]) => t + k, 0), nuvem: Number(col?.[0] ?? 0),
+                veterano: contas.veterano(Number(passado?.[0] ?? 0), Number(passado?.[1] ?? 0), Date.now()), revisoes: Number(passado?.[2] ?? 0),
             };
         }
 
@@ -81,8 +90,16 @@ export default {
         }
 
         const estudo = criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha });
-        const ajustes = criarAjustes({ api, ler, guardar, telaMudou, aoFechar: () => void aoVoltar(), refazerPerguntas: async (id) => inicio.abrir(await fotografar(), id) });
-        const inicio = criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar: () => { void aoVoltar(); void avisarArmazenamento(); } });
+        const ajustes = criarAjustes({ api, ler, guardar, telaMudou, aoFechar: () => void aoVoltar(), refazerPerguntas });
+        const inicio = criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar: () => { void aoVoltar(); telas.atualizar(); void avisarArmazenamento(); } });
+        /** Das próximas vezes, as perguntas partem do que já foi respondido e dá para sair sem mudar nada. */
+        async function refazerPerguntas(id) {
+            const foto = await fotografar();
+            const respondeu = !!ler().inicio?.objetivo, comecando = foto.total > 0 && !foto.veterano && !respondeu;
+            await inicio.abrir(foto, comecando ? undefined : id ?? (respondeu && foto.total ? await ajustes.principal(foto.baralhos) : undefined));
+        }
+        const janelas = criarJanelas({ api });
+        const telas = criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, refazerPerguntas, telaOriginal: () => mostrarOriginal(true), estudar: (b) => void estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }) });
 
         /** O aviso original de que o navegador pode apagar os dados, depois das perguntas em vez de por baixo delas. */
         async function avisarArmazenamento() {
@@ -107,7 +124,7 @@ export default {
                 h("header", { class: "ms-cab" }, h("h1", null, "Falta só o conteúdo"), redondo("Ajustes", "cog", () => void ajustes.abrir())),
                 h("p", { class: "ms-in-nota" }, "Você ainda não tem cartões. Escolha por onde começar."),
                 h("div", { class: "pe-ls" },
-                    linha("trazer", "Trazer do Anki", "Arquivo .colpkg ou .apkg", () => void api.actions.onImport()),
+                    linha("trazer", "Importar arquivo", "Cartões do Anki ou de outro app: .apkg, .colpkg", () => void api.actions.onImport()),
                     linha("nuvem", "Entrar no AnkiWeb", "Baixa a coleção da sua conta", () => void onSync()),
                     linha("lap", "Criar o primeiro cartão", "Pergunta e resposta", () => api.actions.onAddCard())),
                 h("button", { type: "button", class: "ms-link", onclick: () => mostrarOriginal(true) }, "Ver a tela do Anki"));
@@ -119,10 +136,10 @@ export default {
                 cargaDeAmanha(foto).then((q) => { linha.textContent = q ? `Amanhã: cerca de ${cartoes(q)}, ${contas.minutos(q, segundos)} min.` : "Nada marcado para amanhã."; }, console.error);
                 return h("div", { class: "pe-cd ms-pronto" }, h("span", { class: "ms-ok" }, icone("ok")), h("div", null, h("h3", null, "Pronto por hoje"), linha));
             }
-            const cor = (classe, q, um, muitos) => h("span", null, h("i", { class: classe }), `${n(q)} ${q === 1 ? um : muitos}`);
+            const cor = (classe, q, um, muitos) => q > 0 && h("span", null, h("i", { class: classe }), `${n(q)} ${q === 1 ? um : muitos}`);
             return h("div", { class: "pe-cd" },
                 h("div", { class: "ms-dia" }, h("span", null, h("span", { class: "pe-num" }, n(soma.falta)), soma.falta === 1 ? "cartão" : "cartões"), h("span", { class: "pe-v" }, `cerca de ${contas.minutos(soma.falta, segundos)} min`)),
-                h("div", { class: "ms-lg" }, cor("novo", soma.novos, "novo", "novos"), cor("apr", soma.aprendendo, "aprendendo", "aprendendo"), cor("rev", soma.revisar, "revisão", "revisões")),
+                h("div", { class: "ms-lg" }, cor("novo", soma.novos, "novo", "novos"), cor("apr", soma.aprendendo, "volta hoje", "voltam hoje"), cor("rev", soma.revisar, "revisão", "revisões")),
                 botao("Estudar agora", () => void estudo.comecar({ tipo: "tudo", nome: "Hoje", fila: foto.baralhos.filter((b) => b.falta).map((b) => b.did) })),
                 contas.minutos(soma.falta, segundos) > 5 && botao("Só tenho 5 minutos", () => void estudo.cincoMinutos(foto), "q ms-menor"));
         }
@@ -139,7 +156,7 @@ export default {
             const estudar = () => (b.falta ? void estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }) : void backend.setCurrentDeck({ did: BigInt(b.did) }, quieto).then(() => api.main.moveToState("overview")));
             const linha = h("div", { class: "ms-br", style: `--nivel:${nivel}` },
                 h("button", { type: "button", class: "pe-rw", onclick: estudar, "aria-label": `${b.nome}: ${b.falta ? `${cartoes(b.falta)} hoje` : "nada para hoje"}, ${pct}% já começado` },
-                    h("span", { class: "pe-g" }, b.nome, b.total > 0 && h("span", { class: "ms-pb" }, h("i", { style: `width:${pct}%` }))), h("span", { class: "pe-v" }, b.falta ? n(b.falta) : "✓"), !b.filhos.length && h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")),
+                    h("span", { class: "pe-g" }, b.nome, b.total > 0 && h("small", null, `${n(b.vistos)} de ${n(b.total)} já vistos`), b.total > 0 && h("span", { class: "ms-pb" }, h("i", { style: `width:${pct}%` }))), h("span", { class: "pe-v" }, b.falta ? `${n(b.falta)} hoje` : "✓"), !b.filhos.length && h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")),
                 b.filhos.length > 0 && h("button", { type: "button", class: "ms-abre", "aria-expanded": String(aberto), "aria-label": `${aberto ? "Recolher" : "Mostrar"} os baralhos de ${b.nome}`, onclick: () => { aberto ? abertos.delete(b.did) : abertos.add(b.did); desenhar(); } }, icone("baixo")));
             return [linha, ...(aberto ? b.filhos.flatMap((f) => linhaDoBaralho(f, nivel + 1)) : [])];
         }
@@ -166,6 +183,16 @@ export default {
             return h("div", { class: "pe-cd ms-copia" }, h("h3", null, `São ${n(soma)} novos por dia em ${n(q)} baralhos`), h("p", { class: "pe-s" }, `É mais do que cabe nos seus ${minutos} minutos, contando as revisões que vêm depois.`),
                 h("div", { class: "pe-dupla" }, botao("Deixar assim", () => { guardar({ semDividir: q }); dados.acerto = null; desenhar(); }, "q"), dividir));
         }
+        /** Quem importou os cartões antes de responder às perguntas ainda está com os valores de fábrica do Anki. */
+        const faltaPlano = (foto) => foto.total > 0 && !ler().inicio?.objetivo && !ler().inicio?.semPlano;
+        const avisoDePlano = () => h("div", { class: "pe-cd ms-copia" }, h("h3", null, "Monte o seu plano"), h("p", { class: "pe-s" }, "São três perguntas. O app acerta quantos cartões novos por dia cabem no seu tempo."),
+            h("div", { class: "pe-dupla" }, botao("Agora não", () => { guardar({ inicio: { ...ler().inicio, semPlano: true } }); desenhar(); }, "q"), botao("Responder", () => void inicio.abrir(dados))));
+        /** Entrou na conta, mas a coleção nunca foi enviada: sem isto, a pessoa acha que já tem cópia. */
+        function avisoDeNuvem(foto) {
+            if (!foto.total || foto.nuvem || !syncAuth() || Date.now() < (ler().adiarNuvem ?? 0)) return null;
+            return h("div", { class: "pe-cd ms-copia" }, h("h3", null, "Falta enviar os cartões"), h("p", { class: "pe-s" }, "Você entrou no AnkiWeb, mas os cartões continuam só neste aparelho."),
+                h("div", { class: "pe-dupla" }, botao("Agora não", () => { guardar({ adiarNuvem: Date.now() + 3 * DIA }); desenhar(); }, "q"), botao("Enviar", () => void onSync().then(aoVoltar))));
+        }
         function avisoDeCopia(foto) {
             const cfg = ler(), ultima = Math.max(cfg.copia ?? 0, foto.nuvem), agora = Date.now();
             if (!foto.total || agora - ultima < 7 * DIA || agora < (cfg.adiarCopia ?? 0) || (!ultima && foto.sequencia.dias < 3)) return null;
@@ -179,12 +206,11 @@ export default {
                 lista.replaceChildren();
                 return;
             }
-            topo.replaceChildren(...(dados.total ? [h("header", { class: "ms-cab" }, h("h1", null, "Hoje"), redondo("Ajustes", "cog", () => void ajustes.abrir())), cartaoDoDia(dados), pecas(dados), ...(dados.acerto && !ponte.provas.length ? [avisoDeTempo(dados.acerto)] : [])] : [semCartoes()]));
+            topo.replaceChildren(...(dados.total ? [h("header", { class: "ms-cab" }, h("h1", null, "Hoje"), redondo("Ajustes", "cog", () => void ajustes.abrir())), ...(faltaPlano(dados) ? [avisoDePlano()] : []), cartaoDoDia(dados), pecas(dados), ...(dados.acerto && !ponte.provas.length ? [avisoDeTempo(dados.acerto)] : [])] : [semCartoes()]));
             lista.replaceChildren(...(dados.baralhos.length ? [
-                h("div", { class: "pe-hd" }, "Baralhos", h("button", { type: "button", onclick: () => mostrarOriginal(true) }, "Gerenciar")),
+                h("div", { class: "pe-hd" }, "Baralhos", h("button", { type: "button", onclick: () => void telas.abrir("baralhos", { deHoje: true }) }, "Gerenciar")),
                 h("div", { class: "pe-ls" }, dados.baralhos.flatMap((b) => linhaDoBaralho(b))),
-                h("p", { class: "pe-ft" }, "O número é o que falta hoje. A barra mostra quanto do baralho você já começou."),
-            ] : []), ...[avisoDeCopia(dados)].filter(Boolean));
+            ] : []), ...[avisoDeNuvem(dados) ?? avisoDeCopia(dados)].filter(Boolean));
         }
         function encaixar() {
             const area = document.querySelector(".deck-browser .content");
@@ -202,14 +228,32 @@ export default {
                 if (minha !== rodada) return;
                 dados = novos;
                 desenhar();
-                if (!dados.total && !ler().inicio && !perguntou && !raiz.classList.contains("ms-lista")) {
-                    perguntou = true;
-                    await inicio.abrir(dados);
-                }
+                void janelas.sairDoPadrao(dados);
+                if (dados.total) await ajustes.cuidarDoMotor(dados.revisoes);
+                await perguntarSeFalta();
             } catch (erro) {
                 console.error("Modo simples:", erro);
             }
         }
+        /**
+         * As perguntas abrem sozinhas uma vez: com a coleção vazia, ou logo depois de importar.
+         * Quem já estuda há tempo no Anki só vê o convite na tela Hoje.
+         */
+        async function perguntarSeFalta() {
+            const vez = dados?.total ? "com cartões" : "vazia";
+            if (!dados || perguntou === vez || abertas || telas.aberta() || raiz.classList.contains("ms-lista") || !document.querySelector(".ms-topo") || document.querySelector(".dialog-backdrop, .progress-backdrop, dialog[open]")) return;
+            const { inicio: resposta } = ler();
+            if (dados.total ? dados.veterano || !faltaPlano(dados) || resposta?.vistas : resposta) return;
+            perguntou = vez;
+            if (dados.total) guardar({ inicio: { ...resposta, vistas: true } });
+            await inicio.abrir(dados);
+        }
+        let abertas = 0;
+        const semJanelas = windows.subscribe((l) => {
+            const fechou = abertas && !l.length;
+            abertas = l.length;
+            if (fechou && document.querySelector(".ms-topo")) setTimeout(() => void perguntarSeFalta(), 350);
+        });
         ponte.aoMudar = () => {
             if (ponte.provas.length && ler().dataDaProva) guardar({ dataDaProva: undefined });
             if (document.querySelector(".ms-topo")) desenhar();
@@ -217,6 +261,8 @@ export default {
         api.hooks.deckBrowserDidRender.append(aoVoltar);
         api.hooks.profileDidOpen.append(() => {
             dados = null;
+            perguntou = null;
+            telas.fechar();
             inicio.fechar();
             // na primeira visita, as perguntas ficam no lugar das boas-vindas, que só oferecem o AnkiWeb
             if (ler().inicio || syncAuth() || getMeta("welcomed", false)) return;
@@ -249,6 +295,9 @@ export default {
             inicio.fechar();
             ajustes.fechar();
             estudo.parar();
+            semJanelas();
+            telas.parar();
+            janelas.parar();
             topo.remove();
             lista.remove();
             raiz.classList.remove("ms-on", "ms-lista");

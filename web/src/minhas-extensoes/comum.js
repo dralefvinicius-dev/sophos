@@ -110,5 +110,5 @@ export function criarFolha(telaMudou, classe = "") {
     return { abrir, fechar };
 }
 
-/** O que uma extensão oferece à outra. O Plano de estudo preenche; o Modo simples usa. */
-export const ponte = { provas: [], verProva: null, novaProva: null, aoMudar: null };
+/** O que uma extensão oferece à outra. O Plano de estudo e as Cores da Memória preenchem; o Modo simples usa. */
+export const ponte = { provas: [], verProva: null, novaProva: null, aoMudar: null, vespera: null };

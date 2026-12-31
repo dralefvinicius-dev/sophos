@@ -7,6 +7,7 @@
  */
 
 import { OPFS, VFS } from "../engine/protocol";
+import { acceptFor } from "./accept";
 import { getEngine } from "./backend";
 
 /** Shows the browser's file picker. Resolves to [] if the user cancels. */
@@ -14,7 +15,7 @@ export function pickFiles(options: { accept?: string; multiple?: boolean } = {})
     return new Promise((resolve) => {
         const input = document.createElement("input");
         input.type = "file";
-        input.accept = options.accept ?? "";
+        input.accept = acceptFor(options.accept ?? "", navigator);
         input.multiple = !!options.multiple;
         input.style.display = "none";
         let settled = false;

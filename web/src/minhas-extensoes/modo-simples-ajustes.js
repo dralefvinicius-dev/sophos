@@ -7,7 +7,7 @@
 import { themeSetting } from "$web/app/theme";
 
 import { botao, h, plural, semAtalhos } from "./comum.js";
-import { comNovos, DIAS_DA_SEMANA, gravarDiasLeves, lerDiasLeves, OBJETIVOS, quando } from "./modo-simples-contas.js";
+import { comNovos, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
@@ -45,7 +45,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         return fila;
     }
 
-    /** O que as perguntas do começo mostram e gravam. Só numa coleção vazia o FSRS é ligado. */
+    /** O que as perguntas do começo mostram e gravam. O FSRS só é ligado em quem ainda não tem histórico. */
     async function atuais(id, baralhos) {
         const [{ u }, usos] = await Promise.all([lerPresets(), presetsDe(baralhos)]), c = (u.allConfig.find((x) => String(x.config.id) === id) ?? u.allConfig[0]).config;
         return { id: String(c.id), fsrs: u.fsrs, lembrar: c.config.desiredRetention, novos: c.config.newPerDay, revisoes: c.config.reviewsPerDay, baralhos: usos.filter((x) => x.id === String(c.id)).length };
@@ -55,9 +55,44 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         const { value } = (await backend.getDeck({ did: BigInt(b.did) }, quieto)).kind;
         return { id: String(value.configId), proprio: value.newLimit !== undefined };
     }));
+    /** A configuração que mais baralhos com cartões novos usam; a 1 é a de todo baralho novo. */
+    async function principal(baralhos) {
+        const usos = (await presetsDe(baralhos)).map((x) => x.id), vezes = (id) => usos.filter((x) => x === id).length;
+        return [...usos].sort((a, b) => vezes(b) - vezes(a))[0] ?? "1";
+    }
     async function aplicar({ id, novo, lembrarAntes, mudancas }) {
         await fila;
         await salvar(id, mudancas, { lembrarAntes, ligarFsrs: novo });
+    }
+    let tentou = false;
+    /**
+     * FSRS sempre ligado e otimizado, com as funções do próprio motor. A otimização só troca os parâmetros se os novos
+     * preverem melhor o histórico da pessoa. Nada é remarcado: a mudança vale das próximas respostas em diante.
+     */
+    function cuidarDoMotor(revisoes) {
+        if (ler().motor === false) return fila;
+        fila = fila.then(async () => {
+            const { did, u } = await lerPresets(), otimizar = !tentou && horaDeOtimizar({ revisoes, dias: u.daysSinceLastFsrsOptimize, ultima: ler().otimizado, agora: Date.now() });
+            if (u.fsrs && !otimizar) return;
+            tentou ||= otimizar;
+            await backend.updateDeckConfigs({
+                targetDeckId: did, configs: [u.allConfig.map((x) => x.config).find((c) => c.id === u.currentDeck.configId)], removedConfigIds: [], mode: otimizar ? 2 : 0, cardStateCustomizer: u.cardStateCustomizer,
+                limits: u.currentDeck.limits, newCardsIgnoreReviewLimit: u.newCardsIgnoreReviewLimit, fsrs: true, applyAllParentLimits: u.applyAllParentLimits, fsrsReschedule: false, fsrsHealthCheck: false,
+            }, quieto);
+            if (otimizar) guardar({ otimizado: Date.now() });
+        }).catch((erro) => console.error("Modo simples:", erro));
+        return fila;
+    }
+    /** Só com o toque da pessoa. O histórico não muda; as próximas datas passam a usar o cálculo novo do Anki. */
+    async function ligarFsrs(b, id, lembrar) {
+        b.disabled = true;
+        try {
+            await aplicar({ id, novo: true, lembrarAntes: true, mudancas: { desiredRetention: lembrar } });
+        } catch (erro) {
+            console.error("Modo simples:", erro);
+            await api.dialogs.showWarning(`Não deu para ligar: ${api.dialogs.errorMessage(erro)}`);
+        }
+        await atualizar();
     }
     async function avancadas() {
         const { did } = await lerPresets();
@@ -93,6 +128,10 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         if (!usados.some((x) => String(x.config.id) === escolhido)) escolhido = String([...usados].sort((a, b) => b.useCount - a.useCount)[0].config.id);
         const preset = usados.find((x) => String(x.config.id) === escolhido).config, c = preset.config, id = escolhido, porcento = Math.round(c.desiredRetention * 100);
         const nuvem = Number(await db.scalar("select ls from col") ?? 0), ultima = Math.max(cfg.copia ?? 0, nuvem), agora = Date.now(), leves = lerDiasLeves(c.easyDaysPercentages);
+        const revisoes = Number(await db.scalar("select count(*) from revlog where type=1 and ease>0") ?? 0), dias = u.daysSinceLastFsrsOptimize, otimizado = dias ? agora - dias * 86400000 : cfg.otimizado;
+        const motor = h("input", { type: "checkbox", switch: "", class: "ms-chave", "aria-label": "FSRS sempre ligado e otimizado", onchange: () => { guardar({ motor: motor.checked }); void cuidarDoMotor(revisoes).then(atualizar); } });
+        motor.checked = cfg.motor !== false;
+        const estadoDoMotor = !motor.checked ? "Desligado: o app não mexe no FSRS" : otimizado ? `Última otimização: ${quando(otimizado, agora)}. Refaz a cada mês` : `Otimiza sozinho com ${REVISOES_PARA_OTIMIZAR} revisões. Você tem ${revisoes}`;
         const comLimite = (await Promise.all((await backend.getDeckNames({ skipEmptyDefault: true, includeFiltered: false }, quieto)).entries.map((e) => backend.getDeck({ did: e.id }, quieto))))
             .filter((d) => d.kind.case === "normal" && String(d.kind.value.configId) === id && (d.kind.value.newLimit !== undefined || d.kind.value.reviewLimit !== undefined)).map((d) => d.name.split("::").at(-1));
         const restaurar = botao("Voltar aos valores de antes", async () => {
@@ -106,7 +145,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         const retencoes = [...new Set([80, 85, 88, 90, 92, 95, porcento])].sort((a, b) => a - b).map((v) => [String(v), `${v}%`]);
         const nota = h("p", { class: "pe-ft" }), notaBotoes = () => { nota.textContent = ler().botoes === 4 ? "De novo: esqueci. Difícil, Bom e Fácil contam como acerto. Se esqueceu, nunca use Difícil." : "Errei grava De novo e Acertei grava Bom. Você decide mais rápido, e o Anki calcula a data do mesmo jeito."; };
         const segmento = h("div", { class: "pe-sg ms-doisbt", role: "group", "aria-label": "Quantidade de botões" }, [2, 4].map((q) => h("button", { type: "button", "aria-pressed": String(ler().botoes === q), onclick: (e) => {
-            guardar({ botoes: q });
+            guardar({ botoes: q, escolheuBotoes: true });
             for (const b of e.currentTarget.parentNode.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
             notaBotoes();
         } }, String(q))));
@@ -117,10 +156,12 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             h("div", { class: "pe-ls" },
                 linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada baralho"),
                 linha("Revisões por dia", passo("revisões por dia", c.reviewsPerDay, 0, 9999, 10, (v) => void mudar({ reviewsPerDay: v })), "Em cada baralho"),
-                linha("Lembrar de", u.fsrs ? lista("Lembrar de", retencoes, String(porcento), (v) => void mudar({ desiredRetention: Number(v) / 100 })) : h("span", { class: "pe-v" }, "FSRS desligado"), u.fsrs ? "Quanto maior, mais revisões" : "Ligue em Opções avançadas para escolher"),
+                linha("Lembrar de", u.fsrs ? lista("Lembrar de", retencoes, String(porcento), (v) => void mudar({ desiredRetention: Number(v) / 100 })) : h("button", { type: "button", class: "ms-ligar", onclick: (e) => void ligarFsrs(e.currentTarget, id, c.desiredRetention) }, "Ligar"), u.fsrs ? "Quanto maior, mais revisões" : "FSRS desligado. Ele calcula melhor a hora de cada cartão voltar"),
                 linha("Botões", segmento)),
             nota,
             comLimite.length > 0 && h("p", { class: "pe-aviso" }, `${comLimite.slice(0, 3).join(", ")}${comLimite.length > 3 ? ` e mais ${comLimite.length - 3}` : ""}: ${comLimite.length === 1 ? "tem limite próprio, que vale" : "têm limite próprio, que vale"} no lugar destes. O Plano de estudo usa esse limite.`),
+            h("div", { class: "pe-hd" }, "Motor do Anki"),
+            h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "FSRS sempre ligado e otimizado", h("small", null, estadoDoMotor)), motor)),
             h("div", { class: "pe-hd" }, "Dias leves"),
             h("div", { class: "pe-ls" }, h("p", { class: "pe-s", style: "padding:14px 16px 8px" }, "Menos revisões nos dias marcados. Vale para as próximas respostas, não para o que já está marcado."),
                 h("div", { class: "ms-semana" }, DIAS_DA_SEMANA.map((d, i) => h("button", { type: "button", "aria-label": d, "aria-pressed": String(leves[i]), onclick: (e) => {
@@ -167,5 +208,5 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         document.activeElement?.blur?.();
         tela.close();
     }
-    return { abrir, fechar, atualizar, aplicar, avancadas, valores: atuais, presetsDe };
+    return { abrir, fechar, atualizar, aplicar, avancadas, valores: atuais, presetsDe, principal, cuidarDoMotor };
 }

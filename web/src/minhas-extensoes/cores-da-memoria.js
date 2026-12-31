@@ -10,6 +10,7 @@
  * 5. Ajustes: botões de resposta coloridos, "More" em português, tela de baralho
  *    filtrado cabendo no celular e otimização do FSRS sem a verificação lenta.
  */
+import { ponte } from "./comum.js";
 
 export const FASES = {
     novo: { nome: "Novo", plural: "Novos", cor: "#6baed6", sinal: "🔵" },
@@ -103,7 +104,7 @@ const CSS = `
 .cm-baralho b { color:var(--cm-r); font-weight:700; }
 .cm-rodape { display:flex; flex-direction:column; align-items:center; gap:.8rem; margin-top:1rem; }
 .cm-legenda { display:flex; flex-wrap:wrap; justify-content:center; gap:.35rem .8rem; font-size:.75rem; color:var(--fg-subtle); }
-.cm-legenda span { display:inline-flex; align-items:center; gap:.3rem; }
+.cm-legenda[hidden] { display:none; } .cm-legenda span { display:inline-flex; align-items:center; gap:.3rem; }
 .cm-rodape button { border-radius:2rem; padding:.55rem 1.1rem; }
 .plugins .description.url { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .plugins .info { min-width:0; }
@@ -210,6 +211,8 @@ export default {
                 }
                 link.closest("td").append(linha);
             }
+            // sem nenhuma revisão ainda, não há % na tela para explicar
+            for (const e of document.querySelectorAll(".cm-acerto")) e.hidden = !document.querySelector(".cm-baralho b");
         }
         api.hooks.deckBrowserDidRender.append(() => {
             traduzir();
@@ -224,7 +227,7 @@ export default {
                     item.style.setProperty("--cm", FASES[k].cor);
                     legenda.append(item);
                 }
-                rodape.append(legenda, criar("div", "cm-legenda", "O % é o seu acerto nas revisões dos últimos 30 dias."));
+                rodape.append(legenda, criar("div", "cm-legenda cm-acerto", "O % é o seu acerto nas revisões dos últimos 30 dias."));
             }
             const botao = criar("button", "", NOME_VESPERA);
             botao.type = "button";
@@ -292,6 +295,7 @@ export default {
                 await api.dialogs.showWarning(`Não deu para montar: ${api.dialogs.errorMessage(erro)}`);
             }
         }
+        ponte.vespera = () => void vespera();
         api.hooks.mainMenuWillShow.append((secoes) => {
             secoes[3]?.items.splice(2, 0, { label: `${NOME_VESPERA}...`, action: () => void vespera() });
         });
@@ -322,6 +326,7 @@ export default {
         });
         api.onUnload(() => {
             rodada++;
+            ponte.vespera = null;
             document.querySelectorAll(".cm-faixa, .cm-baralho, .cm-rodape").forEach((e) => e.remove());
         });
     },

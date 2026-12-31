@@ -25,6 +25,17 @@ export const novosEmCada = (minutosPorDia, segundos, baralhos) => Math.max(1, Ma
 /** O limite de revisões precisa caber essas 10; senão o Anki segura os cartões novos. */
 export const revisoesPara = (novos, atual = 200) => Math.max(atual, novos * 10);
 
+/** Já estuda no Anki há tempo? Então os limites são escolha da pessoa, e o app não pergunta sozinho. */
+export const veterano = (respostas, primeira, agora) => respostas > 1000 || (respostas > 0 && agora - primeira > 30 * 86400000);
+
+/** Com menos que isto, o FSRS ainda tem pouco com o que aprender ("a few hundred", no manual do Anki). */
+export const REVISOES_PARA_OTIMIZAR = 300;
+/**
+ * O manual do Anki recomenda otimizar uma vez por mês. `dias` é a conta do próprio motor, que vale também para
+ * quem otimiza em outro aparelho; ele devolve 0 quando nunca foi feita, e aí vale a data guardada aqui.
+ */
+export const horaDeOtimizar = ({ revisoes, dias, ultima, agora }) => revisoes >= REVISOES_PARA_OTIMIZAR && (dias ? dias >= 30 : !ultima || agora - ultima >= 30 * 86400000);
+
 /** Dias seguidos de estudo. `dias` = há quantos dias foi cada estudo (0 = hoje). Hoje ainda em aberto não quebra. */
 export function sequencia(dias) {
     const feitos = new Set(dias);

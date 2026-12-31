@@ -58,7 +58,7 @@ const ATALHOS = {
 
 export const TEXTOS = {
     // esta frase vem pronta do motor, com "s/card" em inglês
-    "lib/ui/DeckBrowser.svelte": [c("(await studiedToday({})).val", '(await studiedToday({})).val.replace("s/card)", "s por cartão)")')],
+    "lib/ui/DeckBrowser.svelte": [c("(await studiedToday({})).val", '(await studiedToday({})).val.replace("s/card)", "s por cartão)").replace("Estudado(s)", "Você estudou")')],
     "lib/app/actions.ts": [c("title: trq.aboutAboutAnki()", `title: "Sobre o ${NOME}"`), t("Unsupported file type.", "Tipo de arquivo não aceito.")],
     "lib/app/backend.ts": [t("Downloading Anki…", "Baixando o app…"), t("Starting Anki…", "Abrindo o app…")],
     "lib/app/boot.ts": [
@@ -96,6 +96,13 @@ export const TEXTOS = {
         t("Sync with AnkiWeb to keep a copy.", "Sincronize com o AnkiWeb para ter uma cópia."),
     ],
     "lib/app/sync.ts": [
+        // perguntas da cópia na nuvem com o que cada botão faz, em vez de "Aceitar" e "Cancelar"
+        c("title: trq.qtMiscSync(), text: tr.syncAccountRequired", 'title: "Cópia na nuvem", text: tr.syncAccountRequired'),
+        c('{ label: tr.helpOk(), value: "ok", primary: true }, ], }); if (result.button !== "ok") {', '{ label: "Entrar", value: "ok", primary: true }, ], }); if (result.button !== "ok") {'),
+        c("async function confirm(text: string): Promise<boolean> {", "async function confirm(text: string, sim: string): Promise<boolean> {"),
+        c('{ label: tr.actionsCancel(), value: "cancel" }, { label: tr.helpOk(), value: "ok", primary: true }, ], }); return result.button === "ok";', '{ label: "Agora não", value: "cancel" }, { label: sim, value: "ok", primary: true }, ], }); return result.button === "ok";'),
+        c("confirm(tr.syncConfirmEmptyDownload())", 'confirm(tr.syncConfirmEmptyDownload(), "Baixar")'),
+        c("confirm(tr.syncConfirmEmptyUpload())", 'confirm(tr.syncConfirmEmptyUpload(), "Enviar")'),
         t("<p><small>This site passes your login and syncs on to AnkiWeb and stores nothing on its server. ", "<p><small>Este site só repassa o seu login e os seus dados ao AnkiWeb. Nada fica guardado no servidor dele. "),
         c(">How sync works</a>", ">Como funciona a sincronização (em inglês)</a>"),
         t("Can't log out while sync in progress.", "Não dá para sair durante a sincronização."),

@@ -2,7 +2,8 @@
  * Modo simples: primeiro uso. Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
  *
  * Uma pergunta por tela: objetivo, tempo por dia e data da prova (opcional). Nada é gravado
- * antes do último botão. Abre sozinho só com a coleção vazia; depois, pelos Ajustes.
+ * antes do último botão. Abre sozinho com a coleção vazia ou depois da primeira importação;
+ * depois, por Mais ou pelos Ajustes.
  */
 import { botao, dias, h, n, plural, ponte, semAtalhos } from "./comum.js";
 import { novosEmCada, novosPara, OBJETIVOS, revisoesPara } from "./modo-simples-contas.js";
@@ -13,7 +14,7 @@ const TEMPOS = [15, 30, 60];
 
 export function criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar }) {
     let tela = null, qual = 0, r = {}, foto = null, preset = null;
-    /** `novo`: coleção vazia. `refazendo`: veio dos Ajustes, então dá para fechar sem mudar nada. */
+    /** `novo`: sem histórico de estudo. `refazendo`: já respondeu antes, então dá para fechar sem mudar nada. */
     let novo = false, refazendo = false;
 
     /** A data só é perguntada a quem pode ter uma, e se o Plano de estudo puder usá-la. */
@@ -34,7 +35,7 @@ export function criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar })
         objetivo: () => ({
             titulo: "Para que você estuda?", nota: !refazendo ? "Dá para mudar depois, nos Ajustes." : "Seus cartões e o seu histórico não mudam.",
             corpo: [h("div", { class: "pe-ls" }, OBJETIVOS.map((o) => escolha(r.objetivo === o.id, () => { r.objetivo = o.id; ir(1); }, o.icone, o.nome)))],
-            pe: !refazendo ? [link("Já uso o Anki: trazer minha coleção", () => { guardar({ inicio: { pulou: true } }); fechar(); })] : [],
+            pe: refazendo ? [] : foto.total ? [link("Agora não", fechar)] : [link("Já tenho cartões para trazer", () => { guardar({ inicio: { pulou: true } }); fechar(); })],
         }),
         tempo: () => ({
             titulo: "Quanto tempo por dia?", nota: "Vale mais um pouco todo dia do que muito de vez em quando.",
@@ -63,8 +64,8 @@ export function criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar })
             const { novos, revisoes } = contaNova(), com = passos().includes("data") && r.data;
             return {
                 titulo: "Tudo pronto", nota: `${r.minutos} minutos por dia${com ? `, até ${dataEscrita()}` : ""}.`,
-                corpo: [h("div", { class: "pe-ls ms-resumo" }, linha("Cartões novos por dia", n(novos * Math.max(1, preset.baralhos)), preset.baralhos > 1 && `${n(novos)} em cada um dos ${n(preset.baralhos)} baralhos`), linha("Revisões por dia", `até ${n(revisoes)}`), linha("Lembrar de", novo ? "90%" : preset.fsrs ? `${Math.round(preset.lembrar * 100)}%` : "FSRS desligado"), linha("Botões", ler().botoes === 4 ? "Os quatro do Anki" : "Errei e Acertei")),
-                    h("p", { class: "pe-ft" }, "Se você errar, o cartão volta logo. Se acertar, volta mais tarde.")],
+                corpo: [h("div", { class: "pe-ls ms-resumo" }, linha("Cartões novos por dia", n(novos * Math.max(1, preset.baralhos)), preset.baralhos > 1 && `${n(novos)} em cada um dos ${n(preset.baralhos)} baralhos`), linha("Revisões por dia", `até ${n(revisoes)}`), linha("Lembrar de", novo ? "90%" : preset.fsrs ? `${Math.round(preset.lembrar * 100)}%` : "FSRS desligado"), linha("Botões", ler().botoes === 4 ? "Os 4 do Anki" : "Errei e Acertei")),
+                    h("p", { class: "pe-ft" }, "Nos primeiros dias sobra tempo. Ele vai sendo preenchido pelas revisões dos cartões que você já viu.")],
                 pe: [botao(!refazendo ? "Começar a estudar" : "Salvar", (e) => void concluir(e.currentTarget)), link("Opções avançadas do Anki", (e) => void concluir(e.currentTarget, true))],
             };
         },
@@ -100,7 +101,7 @@ export function criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar })
         const { novos, revisoes } = contaNova(), data = passos().includes("data") ? r.data : "";
         b.disabled = true;
         try {
-            await ajustes.aplicar({ id: preset.id, novo, lembrarAntes: refazendo, mudancas: { newPerDay: novos, reviewsPerDay: revisoes, ...(novo && { desiredRetention: 0.9 }) } });
+            await ajustes.aplicar({ id: preset.id, novo, lembrarAntes: foto.total > 0, mudancas: { newPerDay: novos, reviewsPerDay: revisoes, ...(novo && { desiredRetention: 0.9 }) } });
         } catch (erro) {
             console.error("Modo simples:", erro);
             fechar();
@@ -115,11 +116,11 @@ export function criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar })
     /** `umPreset`: qual configuração mudar. Sem ele, a que vale para os baralhos novos. */
     async function abrir(umaFoto, umPreset) {
         if (tela) return;
-        const valores = await ajustes.valores(umPreset ?? "1", umaFoto.baralhos); // 1 é o preset de todo baralho novo
+        const valores = await ajustes.valores(umPreset ?? await ajustes.principal(umaFoto.baralhos), umaFoto.baralhos);
         if (tela) return;
         foto = umaFoto;
         preset = valores;
-        novo = !foto.total;
+        novo = !foto.total || (!umPreset && !foto.veterano);
         refazendo = !!umPreset;
         const { inicio, dataDaProva } = ler();
         r = { objetivo: inicio?.objetivo, minutos: inicio?.minutos, data: dataDaProva >= foto.hojeISO ? dataDaProva : "" };
