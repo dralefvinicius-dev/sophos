@@ -137,3 +137,14 @@ Testes: `tests/grupo.test.ts`.
 
 `../src/minhas-extensoes/toque-duplo.js`: no estudo, ignora o segundo toque dado no mesmo ponto menos de 0,4 segundo depois de a tela mudar.
 Sem ela, dois toques em "Mostrar Resposta" gravam uma resposta sem você ver o cartão. O teclado não é afetado.
+
+## Um perfil só, mesmo com acento
+
+O Safari devolve o nome da pasta "Usuário 1" com o acento separado, e o app tomava isso por outro perfil. `storedProfiles` (`worker.ts`) passa a comparar os nomes sem essa diferença. Se os dois já existirem, `addStoredProfiles` (`profiles.ts`) abre o que tem cartões. Nada é apagado.
+
+## Passos do Anki no mesmo dia e 20 novos por dia (vale sobre o que está acima)
+
+- O app segue os passos de fábrica do Anki: 1 e 10 minutos, e só então dias. `devolverPassos` põe de volta, uma vez, os que uma versão anterior do app tirou. Sem passos, só com "Repetir no mesmo dia" desligado; aí vale o De novo em 10 minutos.
+- `DIFICIL_SAI` (`cardStateCustomizer`): o primeiro Difícil é o do Anki (6 min); o segundo seguido, ou depois de um Bom, sai para 1 dia. O primeiro deixa a marca `dif` no `customData` do cartão, que some na resposta seguinte.
+- `learnAheadSecs` continua 0: com a fila vazia, o estudo acaba e avisa a hora.
+- `porVinte` (`modo-simples-novos.js`): uma vez só, quem tinha menos de 20 novos por dia passa a 20, pela configuração do deck.

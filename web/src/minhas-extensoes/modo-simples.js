@@ -108,7 +108,7 @@ export default {
             return partes.reduce((t, x) => ({ novos: t.novos + x.novos, revisar: t.revisar + x.revisar, falta: t.falta + x.novos + x.revisar }), { novos: 0, revisar: 0, falta: 0 });
         }
 
-        /** O que foi errado e ainda espera a hora de voltar, em todos os decks ou só em alguns: { q, em, texto: "1 cartão às 21:40" }, ou null. */
+        /** O que ainda volta hoje e espera a hora, em todos os decks ou só em alguns: { q, em, texto: "1 cartão às 21:40" }, ou null. */
         async function voltaDepois(dids) {
             const agora = Date.now(), so = dids ? ` and did in (${dids.map(BigInt).join(",")})` : "", [q, quando] = await db.first(`select count(*), min(due) from cards where queue=1 and due>?${so}`, Math.floor(agora / 1000));
             if (!Number(q)) return null;
@@ -195,7 +195,7 @@ export default {
             const cor = (classe, q, um, muitos) => q > 0 && h("span", null, h("i", { class: classe }), `${n(q)} ${q === 1 ? um : muitos}`);
             return h("div", { class: "pe-cd" },
                 h("div", { class: "ms-dia" }, h("span", null, h("span", { class: "pe-num" }, n(soma.falta)), soma.falta === 1 ? "cartão" : "cartões"), h("span", { class: "pe-v" }, `cerca de ${minutosDoDia(soma, segundos)} min`)),
-                h("div", { class: "ms-lg" }, cor("novo", soma.novos, "novo", "novos"), cor("apr", soma.aprendendo, "errado para rever", "errados para rever"), cor("rev", soma.revisar, "revisão", "revisões")),
+                h("div", { class: "ms-lg" }, cor("novo", soma.novos, "novo", "novos"), cor("apr", soma.aprendendo, "para rever agora", "para rever agora"), cor("rev", soma.revisar, "revisão", "revisões")),
                 foto.volta && h("p", { class: "pe-s ms-volta-as" }, `${foto.volta.q > 1 ? "Voltam" : "Volta"} ${foto.volta.texto}.`),
                 botao("Estudar agora", () => void estudo.comecar({ tipo: "tudo", nome: "Hoje", fila: foto.baralhos.filter((b) => b.falta).map((b) => b.did) })),
                 minutosDoDia(soma, segundos) > 5 && botao("Só tenho 5 minutos", () => void estudo.cincoMinutos(foto), "q ms-menor"));
@@ -300,6 +300,7 @@ export default {
                 if (dados.total) {
                     await ajustes.cuidarDoMotor(dados.revisoes);
                     await ajustes.cuidarDosPassos();
+                    if (await escolha.porVinte(dados)) return void api.main.reset();
                 }
                 await perguntarSeFalta();
             } catch (erro) {

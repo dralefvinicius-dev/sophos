@@ -348,13 +348,20 @@ async function handle(req: EngineRequest): Promise<EngineResponse> {
             return { type: "reply", id: req.id, ok: true };
         }
         case "storedProfiles": {
-            const names = new Set(
-                (await bridge!.list([OPFS.profiles])).filter((entry) => entry.dir).map((entry) => entry.name),
-            );
+            const names = new Set<string>();
             for (const path of pool!.paths()) {
                 const match = /^\/profiles\/([^/]+)\//.exec(path);
                 if (match) {
                     names.add(match[1]);
+                }
+            }
+            // Safari hands folder names back with their accents decomposed ("a" + U+0301),
+            // which is not another profile: the collection's own name is the one that counts
+            const known = new Set([...names].map((name) => name.normalize("NFC")));
+            for (const entry of await bridge!.list([OPFS.profiles])) {
+                const name = entry.name.normalize("NFC");
+                if (entry.dir && !known.has(name)) {
+                    names.add(name);
                 }
             }
             return { type: "reply", id: req.id, ok: true, output: [...names] };

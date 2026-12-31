@@ -248,7 +248,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
             const quatro = ler().botoes === 4;
             acoes.dataset.botoes = quatro ? "4" : "2";
             acoes.replaceChildren(...(quatro
-                ? [h("span", { class: "ms-leg" }, "Errei"), h("span", { class: "ms-leg tres" }, "Acertei, e foi"), ...[["De novo", 1, "no"], ["Difícil", 2, "dif"], ["Bom", 3, "ok"], ["Fácil", 4, "fac"]].filter(([, e]) => existe(e)).map((b) => grande(...b))]
+                ? [h("span", { class: "ms-leg" }, "Errei"), h("span", { class: "ms-leg tres" }, "Acertei"), ...[["De novo", 1, "no"], ["Difícil", 2, "dif"], ["Bom", 3, "ok"], ["Fácil", 4, "fac"]].filter(([, e]) => existe(e)).map((b) => grande(...b))]
                 : [grande("Errei", 1, "no"), grande("Acertei", 3, "ok")]));
         });
     }

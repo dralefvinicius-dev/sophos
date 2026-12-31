@@ -148,7 +148,26 @@ for (const s of [states.hard, states.good]) {
     delete certo.relearning;
     delete certo.learning;
 }`;
-/** A hora em que volta o que foi errado: "às 21:40" ou, depois da meia-noite, "amanhã". */
+/**
+ * Com os passos do Anki (1 e 10 minutos), "Difícil" repete o mesmo passo para sempre. Aqui a primeira vez é a do Anki;
+ * se a resposta é Difícil outra vez, o cartão sai para o dia seguinte. O motor não diz qual foi o último botão, então o
+ * primeiro Difícil deixa uma marca no próprio cartão (customData, do Anki), que some na resposta seguinte.
+ */
+export const MARCA_DIFICIL = "Sophos: Difícil repetido sai do dia";
+export const DIFICIL_SAI = `// ${MARCA_DIFICIL}
+const estado = (s) => s?.normal ?? s?.filtered?.rescheduling?.originalState;
+const antes = estado(states.current), passo = antes?.relearning?.learning ?? antes?.learning;
+const certo = estado(states.hard), curto = certo?.relearning?.learning ?? certo?.learning;
+const repetido = !!passo && (customData.hard.dif === 1 || passo.scheduledSecs >= 300);
+for (const b of ["again", "hard", "good", "easy"]) delete customData[b].dif;
+if (curto && !repetido) customData.hard.dif = 1;
+if (curto && repetido) {
+    const memoria = curto.memoryState && { memoryState: curto.memoryState };
+    certo.review = { easeFactor: 2.5, lapses: 0, leeched: false, ...certo.relearning?.review, ...memoria, elapsedDays: 0, scheduledDays: 1 };
+    delete certo.relearning;
+    delete certo.learning;
+}`;
+/** A hora em que volta quem ainda aparece hoje: "às 21:40" ou, depois da meia-noite, "amanhã". */
 export function horaDaVolta(ms, agora) {
     const d = new Date(ms), mesmoDia = d.toDateString() === new Date(agora).toDateString();
     return mesmoDia ? `às ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "amanhã";

@@ -126,12 +126,78 @@ export async function renameProfile(oldName: string, newName: string): Promise<v
 export async function addStoredProfiles(): Promise<void> {
     const stored = await getEngine().storedProfiles();
     const list = profileList();
+    const before = JSON.stringify(list);
+    // the same name with its accents written another way, and nothing stored under it
+    const same = (a: string, b: string) => a.normalize("NFC") === b.normalize("NFC");
+    const ghost = (name: string) => !stored.includes(name) && stored.some((other) => same(name, other));
+    list.last = list.last && ghost(list.last) ? stored.find((name) => same(name, list.last!))! : list.last;
+    list.names = list.names.filter((name) => !ghost(name));
     const missing = stored.filter((name) => !list.names.includes(name) && validateProfileName(name) === name);
     if (missing.length) {
         console.warn("listing stored profiles that were not listed:", missing);
         list.names.push(...missing.sort());
+    }
+    // both were stored, by a version that took them for two profiles
+    const twins = stored.filter((name) => stored.some((other) => other !== name && same(name, other)));
+    if (twins.length) {
+        await settleTwins(list, twins, same);
+    }
+    if (JSON.stringify(list) !== before) {
         writeJson(PROFILES_KEY, list);
         profileNames.set(list.names);
+    }
+}
+
+/**
+ * Of profiles whose names differ only in how accents are written, lists the
+ * ones with cards, and opens one of those rather than an empty one. Nothing
+ * is deleted.
+ */
+async function settleTwins(list: ProfileList, twins: string[], same: (a: string, b: string) => boolean): Promise<void> {
+    const found: { name: string; cards: number; reviews: number; mod: number }[] = [];
+    for (const name of twins) {
+        found.push({ name, ...(await contentsOf(name)) });
+    }
+    const full = found.filter((p) => p.cards > 0);
+    list.names = list.names.filter((name) =>
+        full.some((p) => p.name === name) || !full.some((p) => same(p.name, name))
+    );
+    const current = list.last && list.names.includes(list.last) ? list.last : null;
+    if (current) {
+        return;
+    }
+    const wanted = list.last ?? twins[0];
+    const best = full.filter((p) => same(p.name, wanted)).sort((a, b) => b.reviews - a.reviews || b.mod - a.mod)[0];
+    if (best) {
+        list.last = best.name;
+    }
+}
+
+/** What a closed profile's collection holds. */
+async function contentsOf(name: string): Promise<{ cards: number; reviews: number; mod: number }> {
+    const engine = getEngine();
+    const paths = profilePaths(name);
+    await engine.mountProfile(name);
+    try {
+        await openCollection({
+            collectionPath: paths.collection,
+            mediaFolderPath: paths.mediaFolder,
+            mediaDbPath: paths.mediaDb,
+        });
+        try {
+            const rows = (await engine.db({
+                kind: "query",
+                sql: "select (select count(*) from cards), (select count(*) from revlog), mod from col",
+                args: [],
+                first_row_only: true,
+            })) as number[][];
+            const [cards, reviews, mod] = rows[0].map(Number);
+            return { cards, reviews, mod };
+        } finally {
+            await closeCollection({ downgradeToSchema11: false });
+        }
+    } finally {
+        await engine.unmountProfile(name);
     }
 }
 

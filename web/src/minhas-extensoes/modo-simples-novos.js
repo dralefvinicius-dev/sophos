@@ -6,7 +6,7 @@
 import { botao, cartoes, dias, h, n, plural, ponte } from "./comum.js";
 import { comNovos, contaDosNovos, revisoesPara } from "./modo-simples-contas.js";
 
-const quieto = { alertOnError: false }, OPCOES = [10, 15, 20, 30], TODOS = "todos";
+const quieto = { alertOnError: false }, OPCOES = [10, 15, 20, 30], META = 20, TODOS = "todos";
 
 export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMudar }) {
     const { backend } = api;
@@ -41,6 +41,26 @@ export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMu
             const cabe = revisoesPara(q, revisoes);
             if (cabe > revisoes) await ajustes.aplicar({ id, novo: false, lembrarAntes: true, mudancas: { reviewsPerDay: cabe } });
         }
+    }
+    /**
+     * 20 novos por dia em cada deck, uma vez só, para quem ficou com menos por causa do tempo que respondeu no começo.
+     * Muda a configuração, que vale também para os decks que ainda vão chegar; o limite próprio só onde já havia um.
+     * Quem escolheu o número na folha "Novos por dia" fica com o seu.
+     */
+    async function porVinte(foto) {
+        const { vinte, antesNovos = {} } = ler();
+        if (vinte) return false;
+        guardar({ vinte: true });
+        const alvos = comNovos(foto.baralhos).filter((b) => !(b.did in antesNovos)), presets = new Map();
+        for (const b of alvos) {
+            const u = await backend.getDeckConfigsForUpdate({ did: BigInt(b.did) }, quieto), c = u.allConfig.map((x) => x.config).find((x) => x.id === u.currentDeck.configId);
+            if (c.config.newPerDay < META) presets.set(String(c.id), c.config.reviewsPerDay);
+        }
+        for (const [id, revisoes] of presets) await ajustes.aplicar({ id, novo: false, lembrarAntes: true, mudancas: { newPerDay: META, reviewsPerDay: Math.max(revisoes, revisoesPara(META, revisoes)) } });
+        const presos = [];
+        for (const b of alvos) if ((await limiteDe(b)).q < META) presos.push(b);
+        if (presos.length) await gravar(presos, META);
+        return presets.size + presos.length > 0;
     }
     async function devolver(alvos) {
         const { antesNovos = {} } = ler(), resto = { ...antesNovos }, dids = alvos.flatMap(comFilhos).map((b) => b.did).filter((d) => d in antesNovos);
@@ -111,5 +131,5 @@ export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMu
                 h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Quantidade"), h("div", { class: "ms-passo" }, h("button", { type: "button", "aria-label": "Diminuir", onclick: () => por(q - 1) }, "−"), campo, h("button", { type: "button", "aria-label": "Aumentar", onclick: () => por(q + 1) }, "+")))),
             fichas, conta, aviso, h("div", { class: "pe-pilha" }, salvar, restaurar));
     }
-    return { abrir, resumo };
+    return { porVinte, abrir, resumo };
 }

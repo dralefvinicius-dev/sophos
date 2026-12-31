@@ -7,7 +7,7 @@
 import { themeSetting } from "$web/app/theme";
 
 import { avisar, botao, h, plural, semAtalhos, ponte } from "./comum.js";
-import { comNovos, comPassosDeFabrica, DE_NOVO, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, MARCA_DE_NOVO, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
+import { comNovos, comPassosDeFabrica, DE_NOVO, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, DIFICIL_SAI, MARCA_DIFICIL, MARCA_DE_NOVO, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
@@ -90,13 +90,15 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         return fila;
     }
     /**
-     * O cartão novo volta em dias, e quem marca é o FSRS. Com os passos de fábrica (1 e 10 minutos), "Difícil" repete o
-     * mesmo passo para sempre, e um deck com poucos novos fica girando nos mesmos cartões. Só os passos de fábrica
-     * são trocados: quem escolheu os seus, ou pediu para repetir no mesmo dia, fica com eles.
+     * De fábrica, o Anki mostra o cartão novo outra vez no mesmo dia (1 e 10 minutos) e só então passa para dias. É assim
+     * que o app funciona. Quem desliga "Repetir no mesmo dia" vai direto para os dias, e o app tira só os passos de fábrica.
      */
     function cuidarDosPassos() {
         fila = fila.then(naoAdiantar).catch((erro) => console.error("Modo simples:", erro));
-        if (ler().repetir) return acertarDeNovo();
+        if (ler().repetir !== false) {
+            fila = fila.then(devolverPassos).catch((erro) => console.error("Modo simples:", erro));
+            return acertarBotoes();
+        }
         fila = fila.then(async () => {
             const { did, u } = await lerPresets(), presets = u.allConfig.map((x) => x.config), alvos = presets.filter((c) => comPassosDeFabrica(c.config));
             if (!u.fsrs || !alvos.length) return;
@@ -108,7 +110,22 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             }, quieto);
             lembrar(velhos);
         }).catch((erro) => console.error("Modo simples:", erro));
-        return acertarDeNovo();
+        return acertarBotoes();
+    }
+    /** Uma versão do app tirava os passos de fábrica por conta própria: devolve uma vez, só onde foi ela que tirou. */
+    async function devolverPassos() {
+        const { antes = {}, passosDeVolta } = ler();
+        if (passosDeVolta) return;
+        const { did, u } = await lerPresets(), presets = u.allConfig.map((x) => x.config), dele = presets.find((c) => c.id === u.currentDeck.configId);
+        const alvos = presets.filter((c) => !c.config.learnSteps.length && !c.config.relearnSteps.length && antes[String(c.id)]?.learnSteps && comPassosDeFabrica(antes[String(c.id)]));
+        if (alvos.length) {
+            for (const c of alvos) Object.assign(c.config, DE_FABRICA);
+            await backend.updateDeckConfigs({
+                targetDeckId: did, configs: [...alvos.filter((c) => c !== dele), dele], removedConfigIds: [], mode: 0, cardStateCustomizer: u.cardStateCustomizer, limits: u.currentDeck.limits,
+                newCardsIgnoreReviewLimit: u.newCardsIgnoreReviewLimit, fsrs: u.fsrs, applyAllParentLimits: u.applyAllParentLimits, fsrsReschedule: false, fsrsHealthCheck: u.fsrsHealthCheck,
+            }, quieto);
+        }
+        guardar({ passosDeVolta: true });
     }
     /** De fábrica, com a fila vazia, o Anki adianta em até 20 minutos quem ainda ia voltar: "10 min" virava "agora". */
     async function naoAdiantar() {
@@ -117,12 +134,12 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         p.scheduling.learnAheadSecs = 0;
         await backend.setPreferences(p, quieto);
     }
-    /** Põe ou tira o De novo em 10 minutos. Quem já tem um agendamento personalizado seu, ou passos seus, fica como está. */
-    function acertarDeNovo() {
+    /** Com passos, o Difícil repetido sai do dia; sem passos, o De novo volta em 10 minutos. Quem tem um agendamento personalizado seu fica como está. */
+    function acertarBotoes() {
         fila = fila.then(async () => {
-            const { u } = await lerPresets(), atual = u.cardStateCustomizer, nosso = atual.includes(MARCA_DE_NOVO);
+            const { u } = await lerPresets(), atual = u.cardStateCustomizer, nosso = atual.includes(MARCA_DE_NOVO) || atual.includes(MARCA_DIFICIL);
             if (atual.trim() && !nosso) return;
-            const quer = u.fsrs && !ler().repetir && u.allConfig.every((x) => !x.config.config.learnSteps.length && !x.config.config.relearnSteps.length) ? DE_NOVO : "";
+            const semPassos = u.allConfig.every((x) => !x.config.config.learnSteps.length && !x.config.config.relearnSteps.length), quer = !u.fsrs ? "" : semPassos ? DE_NOVO : DIFICIL_SAI;
             if (quer !== atual) await backend.setConfigJson({ key: "cardStateCustomizer", valueJson: new TextEncoder().encode(JSON.stringify(quer)), undoable: false }, quieto);
         }).catch((erro) => console.error("Modo simples:", erro));
         return fila;
@@ -212,7 +229,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             comLimite.length > 0 && h("p", { class: "pe-aviso" }, `${comLimite.slice(0, 3).join(", ")}${comLimite.length > 3 ? ` e mais ${comLimite.length - 3}` : ""}: ${comLimite.length === 1 ? "tem limite próprio, que vale" : "têm limite próprio, que vale"} no lugar destes. O Plano de estudo usa esse limite.`),
             h("div", { class: "pe-hd" }, "Motor do Anki"),
             h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "FSRS sempre ligado e otimizado", h("small", null, estadoDoMotor)), motor),
-                u.fsrs && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Repetir no mesmo dia", h("small", null, "Desligado, cada cartão novo pede uma resposta e volta em dias. Só o De novo volta em 10 minutos")), repete)),
+                u.fsrs && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Repetir no mesmo dia", h("small", null, "Como no Anki: o cartão novo volta em minutos e, se você acertar, passa para dias. Desligado, vai direto para dias")), repete)),
             h("div", { class: "pe-hd" }, "Dias leves"),
             h("div", { class: "pe-ls" }, h("p", { class: "pe-s", style: "padding:14px 16px 8px" }, "Menos revisões nos dias marcados. Vale para as próximas respostas, não para o que já está marcado."),
                 h("div", { class: "ms-semana" }, DIAS_DA_SEMANA.map((d, i) => h("button", { type: "button", "aria-label": d, "aria-pressed": String(leves[i]), onclick: (e) => {

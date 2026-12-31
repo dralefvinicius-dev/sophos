@@ -134,6 +134,7 @@ export function criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar })
         for (const x of b.parentElement.querySelectorAll("button")) x.disabled = true;
         try {
             await ajustes.aplicar({ id: preset.id, novo, lembrarAntes: foto.total > 0, mudancas: { newPerDay: novos, reviewsPerDay: revisoes, ...(novo && { desiredRetention: 0.9 }) } });
+            guardar({ vinte: true }); // o número saiu das respostas: fica o dela
         } catch (erro) {
             console.error("Modo simples:", erro);
             fechar();

@@ -5,12 +5,12 @@ import * as t from "../src/minhas-extensoes/tempo-contas.js";
 
 const no = (deckId: number, name: string, n: number[], children: unknown[] = []) => ({ deckId: BigInt(deckId), name, filtered: false, newCount: n[0], learnCount: n[1], reviewCount: n[2], children });
 
-test("tempo: conta as respostas do dia; sem histórico, 9 segundos cada e uma e meia por cartão novo", () => {
-    expect(t.ritmoDe({})).toEqual({ novo: 13.5, revisao: 9 });
-    expect(t.ritmoDe({ msNovos: 600_000, novos: 20, msRevisoes: 200_000, revisoes: 100 })).toEqual({ novo: 45, revisao: 2 });
+test("tempo: conta as respostas do dia; sem histórico, 9 segundos cada e duas por cartão novo", () => {
+    expect(t.ritmoDe({})).toEqual({ novo: 18, revisao: 9 });
+    expect(t.ritmoDe({ msNovos: 600_000, novos: 20, msRevisoes: 200_000, revisoes: 100 })).toEqual({ novo: 60, revisao: 2 });
     expect(t.ritmoDe({ msNovos: 600_000, novos: 19, msRevisoes: 1, revisoes: 19 })).toEqual(t.PADRAO);
-    expect(t.minutosDoDia({ novos: 80 }, t.PADRAO)).toBe(18);
-    expect(t.minutosDoDia({ novos: 13, aprendendo: 5, revisar: 20 }, t.PADRAO)).toBe(7);
+    expect(t.minutosDoDia({ novos: 80 }, t.PADRAO)).toBe(24);
+    expect(t.minutosDoDia({ novos: 13, aprendendo: 5, revisar: 20 }, t.PADRAO)).toBe(8);
     expect(t.minutosDoDia({ revisar: 1 }, t.PADRAO)).toBe(1);
     expect(t.minutosDoDia({}, t.PADRAO)).toBe(0);
     expect(c.cabemEm5Min(t.PADRAO)).toBe(33);
@@ -22,16 +22,16 @@ test("as revisões de cada novo crescem com os dias, até 10", () => {
     expect(t.revisoesPorNovo()).toBe(10);
     expect(t.revisoesPorNovo(45)).toBeGreaterThan(4);
     for (let d = 1; d < 260; d++) expect(t.revisoesPorNovo(d)).toBeGreaterThanOrEqual(t.revisoesPorNovo(d - 1));
-    expect(Math.round(t.minutosDoRitmo(14, t.PADRAO, 63))).toBe(15);
-    expect(t.novosNoTempo(15, t.PADRAO, 63)).toBe(13);
+    expect(Math.round(t.minutosDoRitmo(14, t.PADRAO, 63))).toBe(16);
+    expect(t.novosNoTempo(15, t.PADRAO, 63)).toBe(12);
     expect(t.minutosDoRitmo(t.novosNoTempo(30, t.PADRAO, 90), t.PADRAO, 90)).toBeLessThanOrEqual(30);
 });
 
 test("primeiro uso: novos que cabem no tempo, com revisões suficientes para eles", () => {
-    expect([15, 30, 60].map((m) => t.novosNoTempo(m, t.PADRAO))).toEqual([8, 17, 34]);
+    expect([15, 30, 60].map((m) => t.novosNoTempo(m, t.PADRAO))).toEqual([8, 16, 33]);
     expect(t.novosNoTempo(15, { novo: 60, revisao: 60 })).toBe(1);
     expect([1, 2, 10].map((q) => c.novosEmCada(15, t.PADRAO, q))).toEqual([8, 4, 1]);
-    expect(c.novosEmCada(30, t.PADRAO, 0)).toBe(17);
+    expect(c.novosEmCada(30, t.PADRAO, 0)).toBe(16);
     expect(c.revisoesPara(9)).toBe(200);
     expect(c.revisoesPara(36)).toBe(360);
     expect(c.revisoesPara(9, 9999)).toBe(9999);
@@ -144,4 +144,29 @@ test("De novo em 10 minutos; os outros em dias, como o FSRS marcou", () => {
 });
 test("quem espera a hora", () => {
     expect([c.aPartirDe(1, "às 18:08"), c.aPartirDe(2, "às 18:08"), c.aPartirDe(2, "amanhã")]).toEqual(["às 18:08", "a partir das 18:08", "amanhã"]);
+});
+
+test("com passos, o Difícil repetido sai do dia; a primeira vez e os outros botões são os do Anki", () => {
+    const passo = (secs: number) => ({ normal: { learning: { remainingSteps: 2, scheduledSecs: secs, elapsedSecs: 0, memoryState: { stability: 2, difficulty: 5 } } } });
+    const rodar = (current: any, dado: any = {}) => {
+        const states: any = { current, again: passo(60), hard: passo(360), good: passo(600), easy: { normal: { review: { scheduledDays: 9 } } } };
+        const customData: any = Object.fromEntries(["again", "hard", "good", "easy"].map((b) => [b, { ...dado }]));
+        new Function("states", "customData", "ctx", c.DIFICIL_SAI)(states, customData, {});
+        return { states, customData };
+    };
+    for (const s of [rodar({ normal: { new: { position: 1 } } }), rodar(passo(60), { outro: 5 })]) {
+        expect(s.states.hard).toEqual(passo(360));
+        expect(s.customData.hard.dif).toBe(1);
+        expect(s.customData.again.dif).toBeUndefined();
+    }
+    for (const s of [rodar(passo(60), { dif: 1, outro: 5 }), rodar(passo(600), { outro: 5 })]) {
+        expect(s.states.hard.normal.learning).toBeUndefined();
+        expect(s.states.hard.normal.review).toMatchObject({ scheduledDays: 1, memoryState: { stability: 2 } });
+        expect([s.states.again, s.states.good]).toEqual([passo(60), passo(600)]);
+        expect(s.customData.hard).toEqual({ outro: 5 });
+    }
+    // cartão antigo: nada muda
+    const v = { normal: { review: { scheduledDays: 5 } } }, states: any = { current: v, again: v, hard: v, good: v, easy: v };
+    new Function("states", "customData", c.DIFICIL_SAI)(states, { again: {}, hard: {}, good: {}, easy: {} });
+    expect(states.hard).toEqual(v);
 });
