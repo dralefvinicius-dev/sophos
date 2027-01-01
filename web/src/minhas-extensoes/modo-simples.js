@@ -142,7 +142,7 @@ export default {
         }
 
         const escolha = criarNovos({ api, ler, guardar, folha, fotografar, ajustes: { aplicar: (x) => ajustes.aplicar(x) }, aoMudar: async () => { await ajustes.atualizar(); await aoVoltar(); } });
-        const estudo = criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha, voltaDepois, novosDe, maisNovos });
+        const estudo = criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha, voltaDepois, novosDe, maisNovos, botoesProntos: () => ajustes.botoesProntos() });
         const ajustes = criarAjustes({ api, ler, guardar, telaMudou, aoFechar: () => void aoVoltar(), refazerPerguntas, escolherNovos: () => void escolha.abrir() });
         const inicio = criarInicio({ api, ler, guardar, telaMudou, ajustes, aoFechar: () => { void aoVoltar(); telas.atualizar(); void avisarArmazenamento(); } });
         /** Das próximas vezes, as perguntas partem do que já foi respondido e dá para sair sem mudar nada. */
@@ -298,8 +298,8 @@ export default {
                 desenhar();
                 void janelas.sairDoPadrao(dados);
                 if (dados.total) {
-                    await ajustes.cuidarDoMotor(dados.revisoes);
                     await ajustes.cuidarDosPassos();
+                    await ajustes.cuidarDoMotor(dados.revisoes);
                     if (await escolha.porVinte(dados)) return void api.main.reset();
                 }
                 await perguntarSeFalta();

@@ -88,6 +88,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
                 limits: u.currentDeck.limits, newCardsIgnoreReviewLimit: u.newCardsIgnoreReviewLimit, fsrs: true, applyAllParentLimits: u.applyAllParentLimits, fsrsReschedule: false, fsrsHealthCheck: false,
             }, quieto);
             if (otimizar) guardar({ otimizado: Date.now() });
+            if (!u.fsrs) void acertarBotoes(); // o FSRS acabou de ser ligado, e o texto dos botões depende dele
         }).catch((erro) => console.error("Modo simples:", erro));
         return fila;
     }
@@ -95,7 +96,11 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
      * De fábrica, o Anki mostra o cartão novo outra vez no mesmo dia (1 e 10 minutos) e só então passa para dias. É assim
      * que o app funciona. Quem desliga "Repetir no mesmo dia" vai direto para os dias, e o app tira só os passos de fábrica.
      */
-    function cuidarDosPassos() {
+    let prontos = null;
+    /** Os passos e o texto dos botões, acertados uma vez antes de estudar: o Anki só lê esse texto ao abrir o estudo. */
+    const botoesProntos = () => prontos ?? cuidarDosPassos(), cuidarDosPassos = () => (prontos = arrumarPassos());
+    api.hooks.profileDidOpen.append(() => { prontos = null; });
+    function arrumarPassos() {
         fila = fila.then(naoAdiantar).catch((erro) => console.error("Modo simples:", erro));
         if (ler().repetir !== false) {
             fila = fila.then(devolverPassos).catch((erro) => console.error("Modo simples:", erro));
@@ -230,7 +235,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
                 linha("Lembrar de", u.fsrs ? lista("Lembrar de", retencoes, String(porcento), (v) => void mudar({ desiredRetention: Number(v) / 100 })) : h("button", { type: "button", class: "ms-ligar", onclick: (e) => void ligarFsrs(e.currentTarget, id, c.desiredRetention) }, "Ligar"), u.fsrs ? "Quanto maior, mais revisões" : "FSRS desligado. Ele calcula melhor a hora de cada cartão voltar"),
                 linha("Botões", segmento)),
             nota,
-            comLimite.length > 0 && h("p", { class: "pe-aviso" }, `${comLimite.slice(0, 3).join(", ")}${comLimite.length > 3 ? ` e mais ${comLimite.length - 3}` : ""}: ${comLimite.length === 1 ? "tem limite próprio, que vale" : "têm limite próprio, que vale"} no lugar destes. O Plano de estudo usa esse limite.`),
+            comLimite.length > 0 && h("p", { class: "pe-aviso", style: "margin-top:12px" }, (ponte.novosDoPlano?.freio() ?? null) !== null ? "Os novos estão em pausa por causa dos atrasados. O número que você escolheu volta sozinho." : ponte.novosDoPlano?.total() ? "O total de novos do dia está dividido entre as matérias. Para mudar, abra Novos por dia." : `${comLimite.slice(0, 3).join(", ")}${comLimite.length > 3 ? ` e mais ${comLimite.length - 3}` : ""}: ${comLimite.length === 1 ? "tem limite próprio, que vale" : "têm limite próprio, que vale"} no lugar destes. O Plano de estudo usa esse limite.`),
             h("div", { class: "pe-hd" }, "Motor do Anki"),
             h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "FSRS sempre ligado e otimizado", h("small", null, estadoDoMotor)), motor),
                 u.fsrs && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Repetir no mesmo dia", h("small", null, "Como no Anki: o cartão novo volta em minutos e, se você acertar, passa para dias. Desligado, vai direto para dias")), repete),
@@ -283,5 +288,5 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         document.activeElement?.blur?.();
         tela.close();
     }
-    return { abrir, fechar, atualizar, aplicar, avancadas, valores: atuais, presetsDe, principal, cuidarDoMotor, cuidarDosPassos };
+    return { abrir, fechar, atualizar, aplicar, avancadas, valores: atuais, presetsDe, principal, cuidarDoMotor, cuidarDosPassos, botoesProntos };
 }

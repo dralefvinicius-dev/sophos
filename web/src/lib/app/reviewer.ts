@@ -479,6 +479,8 @@ class Reviewer {
 
     async nextCard(): Promise<void> {
         const generation = this.generation;
+        // a second refresh while this one loads would take the card away under it
+        this.state = "transition";
         this.previousCard = this.card;
         this.card = null;
         const queued = await runOp(() => getQueuedCards({ fetchLimit: 1, intradayLearningOnly: false }));
@@ -502,8 +504,15 @@ class Reviewer {
         this.card = top.card!;
         this.timerStarted = Date.now();
         reviewerCards.set({ current: this.card.id, previous: this.previousCard?.id ?? null });
-        this.conf = await this.loadConfig(this.card);
-        this.rendered = await renderCard(this.card);
+        try {
+            this.conf = await this.loadConfig(top.card!);
+            this.rendered = await renderCard(top.card!);
+        } catch (err) {
+            if (generation === this.generation) {
+                this.state = null;
+            }
+            throw err;
+        }
         if (generation !== this.generation) {
             return;
         }

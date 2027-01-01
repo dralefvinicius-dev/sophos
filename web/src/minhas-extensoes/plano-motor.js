@@ -214,7 +214,7 @@ export function criarMotor(api) {
             if (novo === undefined && quer.newMin) {
                 const era = estado.base[d]?.new ? estado.base[d].new.era : doMotor(normal.newLimit);
                 const normalDele = era ?? (await presetDe(d)).config.newPerDay;
-                if (normalDele < quer.newMin) novo = quer.newMin;
+                if (normalDele < quer.newMin && !(quer.zeroFica && normalDele === 0)) novo = quer.newMin;
             }
             const pedido = { review: quer.review === undefined ? undefined : quer.review + feitos, new: novo };
             for (const campo of ["review", "new"]) {

@@ -184,7 +184,8 @@ export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencem
             for (const d of arvore.abaixo(raiz)) {
                 if (parados.has(d)) continue;
                 const { newMin, ...resto } = alvo.get(d) ?? {};
-                alvo.set(d, { ...resto, new: Math.min(cabe.get(raiz), d === raiz ? Infinity : resto.new ?? Infinity) });
+                // dentro da matéria, quem manda é o limite dela: o de dentro só sobe se for menor, e zero continua zero
+                alvo.set(d, d === raiz ? { ...resto, new: cabe.get(raiz) } : resto.new === undefined ? { ...resto, newMin: cabe.get(raiz), zeroFica: true } : { ...resto, new: Math.min(cabe.get(raiz), resto.new) });
             }
         }
     }

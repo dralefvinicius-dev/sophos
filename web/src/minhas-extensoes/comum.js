@@ -51,6 +51,7 @@ export const CSS_COMUM = `
 .pe-ls { background:var(--pe-cel); border-radius:22px; overflow:hidden; }
 .pe-casa .pe-ls { border:.5px solid var(--pe-linha); }
 .pe .pe-rw { position:relative; display:flex; align-items:center; gap:12px; width:100%; min-height:54px; padding:10px 16px; text-align:left; border-radius:0; }
+.pe .pe-ls.pe-rw { border-radius:22px; }
 .pe .pe-rw + .pe-rw::before { content:""; position:absolute; inset:0 16px auto; height:.5px; background:var(--pe-linha); }
 .pe-g { flex:1; min-width:0; overflow-wrap:anywhere; } .pe-v { color:var(--pe-sec); text-align:right; } .pe-rw > .pe-seta { color:var(--pe-sec); font-size:1.3rem; line-height:1; }
 .pe-hd { display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:1.06rem; margin:22px 4px 8px; }

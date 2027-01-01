@@ -131,6 +131,8 @@ test("total do dia: divide, dá o dobro a uma, e a parte de quem acabou vai para
 test("total e recuperação juntos: quem recupera não recebe novos, e a soma continua a mesma", () => {
     const base = { arvore: T, atrasados: new Map([["adm", 500]]), vencemHoje: new Map(), baralhoDoNovo: new Map(), hojeISO: "2026-12-31", provas: [], partes: new Map(), total: { q: 20, mais: null }, raizes: ["dir", "por"], restam: new Map([["adm", 100], ["con", 100], ["por", 100]]) };
     const l = c.limitesDoPlano({ ...base, recs: [] }), r = c.limitesDoPlano({ ...base, recs: [{ did: "dir", cota: 50 }] });
-    assert.deepEqual([l.get("dir").new, l.get("por").new, l.get("adm").new], [10, 10, 10]);
+    assert.deepEqual([l.get("dir").new, l.get("por").new], [10, 10]);
+    // o deck de dentro só sobe se for menor, e quem foi deixado em zero continua em zero
+    assert.deepEqual(l.get("adm"), { newMin: 10, zeroFica: true });
     assert.deepEqual([r.get("dir").new, r.get("adm").new, r.get("por").new], [0, 0, 20]);
 });

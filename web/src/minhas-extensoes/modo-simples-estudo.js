@@ -32,7 +32,7 @@ const LETRA = `<style>.card{font-family:-apple-system,system-ui,sans-serif;font-
 /** Só para o visual básico que não é o do Anki, que já vem no meio. As listas continuam pela esquerda, para dar para ler. */
 const NO_MEIO = `<style>.card{text-align:center}#qa{text-wrap:balance}#qa ul,#qa ol{text-align:left;text-wrap:wrap}</style>`;
 
-export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha, voltaDepois, novosDe, maisNovos }) {
+export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, cargaDeAmanha, voltaDepois, novosDe, maisNovos, botoesProntos }) {
     const { backend, db } = api, raiz = document.documentElement;
     let sessao = null, fim = null, montando = false, saindo = null;
 
@@ -72,6 +72,8 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         const resposta = sessao.desfaz ? (await backend.getUndoStatus({}, quieto)).lastStep : 0;
         await backend.setCurrentDeck({ did: BigInt(did) }, quieto);
         if (resposta) await backend.mergeUndoEntries({ val: resposta }, quieto);
+        // sem isto, quem toca em Estudar logo ao abrir uma versão nova estudaria com os botões da anterior
+        await Promise.race([botoesProntos(), new Promise((r) => setTimeout(r, 3000))]);
         api.main.moveToState("review");
         return true;
     }

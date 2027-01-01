@@ -296,12 +296,6 @@ export default {
                 const fila = foto.somar(foto.atrasados, r.did), a = andamento(r, fila, foto.hoje);
                 blocos.push(h("button", { type: "button", class: "pe-cd", style: "width:100%;text-align:left", onclick: () => verRecuperacao(r.did) }, h("h3", null, `Recuperando ${r.nome}`), h("small", null, `${dia(a, r)}, faltam ${n(fila)}`), h("div", { class: "pe-pb" }, h("i", { style: `width:${Math.round(a.feito * 100)}%` }))));
             }
-            if (estado.freio && !estado.freio.liberado) {
-                const { nivel } = estado.freio, atrasados = [...foto.atrasados.values()].reduce((t, q) => t + q, 0);
-                blocos.push(h("div", { class: "pe-cd pe-freio", role: "status" }, h("h3", null, nivel ? "Os novos estão voltando" : `Novos em pausa: ${n(atrasados)} atrasados`),
-                    h("p", { class: "pe-s" }, nivel ? `Hoje ${nivel === 1 ? "entra um terço" : "entram dois terços"} dos novos. ${nivel === 1 ? "Em 2 dias" : "Amanhã"} volta tudo, se a fila não crescer.` : `Com ${n(MUITOS_ATRASADOS)} ou menos, eles voltam sozinhos, um pouco por dia. Primeiro, as revisões.`),
-                    h("div", { class: "pe-dupla" }, botao("Liberar os novos", comEspera(() => mudar((e) => { e.freio = atrasados > MUITOS_ATRASADOS ? { liberado: true } : null; })), "q"))));
-            }
             const lista = await ofertas();
             if (minha !== rodada) return;
             const agoraNao = botao("Agora não", () => {
@@ -309,12 +303,23 @@ export default {
                 api.setConfig({ ...cfg, adiados: { ...cfg.adiados, ...Object.fromEntries(lista.map((o) => [o.did, foto.hoje + 3])) } });
                 void desenharCasa();
             }, "q");
-            if (lista.length === 1) {
+            const paraRecuperar = () => h("div", { style: "margin:8px -16px 0" }, lista.map((o) => h("button", { type: "button", class: "pe-rw", onclick: () => escolherRitmo(o) }, h("span", { class: "pe-g" }, o.nome), h("span", { class: "pe-v" }, n(o.atrasados)), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›"))));
+            const pausaComFila = !!estado.freio && !estado.freio.liberado && !estado.freio.nivel && lista.length > 0;
+            if (estado.freio && !estado.freio.liberado) {
+                const { nivel } = estado.freio, atrasados = [...foto.atrasados.values()].reduce((t, q) => t + q, 0);
+                blocos.push(h("div", { class: "pe-cd pe-freio", role: "status" }, h("h3", null, nivel ? "Os novos estão voltando" : `Novos em pausa: ${n(atrasados)} atrasados`),
+                    h("p", { class: "pe-s" }, nivel ? `Hoje ${nivel === 1 ? "entra um terço" : "entram dois terços"} dos novos. ${nivel === 1 ? "Em 2 dias" : "Amanhã"} volta tudo, se a fila não crescer.` : `Com ${n(MUITOS_ATRASADOS)} ou menos, eles voltam sozinhos, um pouco por dia. ${pausaComFila ? "Para organizar a fila, recupere um deck em 3, 7 ou 14 dias." : "Primeiro, as revisões."}`),
+                    pausaComFila && paraRecuperar(),
+                    h("div", { class: "pe-dupla" }, pausaComFila && agoraNao, botao("Liberar os novos", comEspera(() => mudar((e) => { e.freio = atrasados > MUITOS_ATRASADOS ? { liberado: true } : null; })), "q"))));
+            }
+            if (pausaComFila) {
+                // as opções de recuperar já estão no cartão da pausa
+            } else if (lista.length === 1) {
                 blocos.push(h("div", { class: "pe-cd" }, h("h3", null, `Você tem ${n(lista[0].atrasados)} atrasados em ${lista[0].nome}`), h("p", { class: "pe-s" }, "Recuperar em 3, 7 ou 14 dias?"),
                     h("div", { class: "pe-dupla" }, agoraNao, botao("Ver as opções", () => escolherRitmo(lista[0])))));
             } else if (lista.length) {
                 blocos.push(h("div", { class: "pe-cd" }, h("h3", null, `Você tem ${n(lista.reduce((t, o) => t + o.atrasados, 0))} atrasados`), h("p", { class: "pe-s" }, "Escolha um deck para recuperar em 3, 7 ou 14 dias."),
-                    h("div", { style: "margin:8px -16px 0" }, lista.map((o) => h("button", { type: "button", class: "pe-rw", onclick: () => escolherRitmo(o) }, h("span", { class: "pe-g" }, o.nome), h("span", { class: "pe-v" }, n(o.atrasados)), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")))),
+                    paraRecuperar(),
                     h("div", { class: "pe-dupla" }, agoraNao)));
             }
             for (const p of estado.provas) {
@@ -380,6 +385,8 @@ export default {
             freado: (did) => !!dados?.estado.freados[did],
             freio: () => (dados?.estado.freio && !dados.estado.freio.liberado ? dados.estado.freio.nivel : null),
             total: () => dados?.estado.total ?? null,
+            /** Com prova ou recuperação, a divisão do total não é por igual. */
+            divideDiferente: () => !!(dados?.estado.provas.length || dados?.estado.recs.length),
             freioLigado: () => !dados?.estado.semFreio,
             ligarFreio: (sim) => mudar((e) => { e.semFreio = sim ? undefined : true; }, { forcar: true }),
             /** Um total só para todas as matérias; null volta ao que cada uma tinha. */

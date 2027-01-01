@@ -16,7 +16,8 @@ export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMu
     const comFilhos = (b) => [b, ...b.filhos.flatMap(comFilhos)];
     async function limiteDe(b) {
         const u = await backend.getDeckConfigsForUpdate({ did: BigInt(b.did) }, quieto), c = u.allConfig.map((x) => x.config).find((x) => x.id === u.currentDeck.configId);
-        const proprio = ponte.novosDoPlano?.freado(b.did) ? ponte.novosDoPlano.semFreio(b.did) : u.currentDeck.limits?.new;
+        const plano = ponte.novosDoPlano, antes = plano?.total() ? plano.era(b.did) : undefined; // com o total ligado, o número do deck é o que havia antes dele
+        const proprio = antes !== undefined ? antes : plano?.freado(b.did) ? plano.semFreio(b.did) : u.currentDeck.limits?.new;
         return { q: proprio ?? c.config.newPerDay, id: String(c.id), revisoes: c.config.reviewsPerDay };
     }
     /** "20 no total", "4 em cada deck" ou "em pausa", para a linha da tela Hoje. */
@@ -99,7 +100,7 @@ export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMu
 
         const campo = h("input", { type: "number", inputmode: "numeric", min: 0, max: 999, "aria-label": "Novos por dia" });
         const fichas = h("div", { class: "ms-fichas", role: "group", "aria-label": "Sugestões" }, OPCOES.map((v) => h("button", { type: "button", "data-q": v, onclick: () => por(v) }, String(v))));
-        const conta = h("div", { class: "pe-ls", role: "status" }), aviso = h("p", { class: "pe-s", style: "margin:0 4px" });
+        const conta = h("div", { class: "pe-ls", role: "status" }), aviso = h("p", { class: "pe-s", style: "margin:10px 4px 0" });
         const linha = (a, b, sub) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a, sub && h("small", null, sub)), h("span", { class: "pe-v" }, b));
         const min = (x) => `${n(Math.max(1, Math.round(x)))} min`;
         function por(v, digitando = false) {
@@ -123,7 +124,7 @@ export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMu
         function contarTotal() {
             const partes = repartirTotal(q, decks.map((b) => ({ did: b.did, restam: b.total - b.vistos, peso: b.did === mais ? 2 : 1 }))), faltam = decks.reduce((t, b) => t + b.total - b.vistos, 0), r = contaDosNovos([faltam], q, foto.segundos);
             conta.replaceChildren(...(q ? [
-                ...decks.map((b) => linha(b.nome, `${n(partes.get(b.did))} por dia`)),
+                ...(ponte.novosDoPlano.divideDiferente() ? [linha("Divisão", "pelo plano", "A prova recebe primeiro. Quem está em recuperação espera a fila zerar")] : decks.map((b) => linha(b.nome, `${n(partes.get(b.did))} por dia`))),
                 linha("Você vê todos em", dias(r.dias), `Faltam ${cartoes(faltam)}. Quando uma matéria acaba, a parte dela vai para as outras`),
                 linha("Revisões que voltam", `até ${n(r.revisoes)} por dia`, "Cada cartão visto volta várias vezes"),
                 linha("Tempo no dia mais cheio", `cerca de ${min(r.minutos)}`),
