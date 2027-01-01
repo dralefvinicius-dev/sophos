@@ -7,7 +7,7 @@
 import { themeSetting } from "$web/app/theme";
 
 import { avisar, botao, h, plural, semAtalhos, ponte } from "./comum.js";
-import { comNovos, comPassosDeFabrica, DE_NOVO, DIAS_DA_SEMANA, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, DIFICIL_SAI, MARCA_DIFICIL, MARCA_DE_NOVO, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR } from "./modo-simples-contas.js";
+import { agendamentoNosso, COM_PASSOS, comNovos, comPassosDeFabrica, DIAS_DA_SEMANA, diasEntreAjustes, gravarDiasLeves, horaDeOtimizar, lerDiasLeves, OBJETIVOS, quando, REVISOES_PARA_OTIMIZAR, SEM_MINUTOS } from "./modo-simples-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
@@ -16,7 +16,8 @@ const DE_FABRICA = { learnSteps: [1, 10], relearnSteps: [10] }, SEM_PASSOS = { l
 
 export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPerguntas, escolherNovos }) {
     const { backend, db } = api;
-    let tela = null, escolhido = null, fila = Promise.resolve();
+    let tela = null, escolhido = null, fila = Promise.resolve(), estudando = false;
+    api.hooks.stateWillChange.append((novo) => { estudando = novo === "review"; });
 
     const carregar = async () => backend.getDeckConfigsForUpdate({ did: (await backend.getCurrentDeck({}, quieto)).id }, quieto).catch(() => backend.getDeckConfigsForUpdate({ did: 1n }, quieto));
     const valores = (c) => Object.fromEntries(CAMPOS.map((k) => [k, c.config[k]]));
@@ -80,6 +81,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         fila = fila.then(async () => {
             const { did, u } = await lerPresets(), otimizar = !tentou && horaDeOtimizar({ revisoes, dias: u.daysSinceLastFsrsOptimize, ultima: ler().otimizado, agora: Date.now() });
             if (u.fsrs && !otimizar) return;
+            if (estudando) return; // mudar a memória de um cartão aberto faria a resposta dele ser recusada; fica para a volta à tela Hoje
             tentou ||= otimizar;
             await backend.updateDeckConfigs({
                 targetDeckId: did, configs: [u.allConfig.map((x) => x.config).find((c) => c.id === u.currentDeck.configId)], removedConfigIds: [], mode: otimizar ? 2 : 0, cardStateCustomizer: u.cardStateCustomizer,
@@ -134,12 +136,12 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         p.scheduling.learnAheadSecs = 0;
         await backend.setPreferences(p, quieto);
     }
-    /** Com passos, o Difícil repetido sai do dia; sem passos, o De novo volta em 10 minutos. Quem tem um agendamento personalizado seu fica como está. */
+    /** Com passos, o Difícil insiste duas vezes e sai do dia; sem passos, o De novo volta em 10 minutos. Quem tem um agendamento personalizado seu fica como está. */
     function acertarBotoes() {
         fila = fila.then(async () => {
-            const { u } = await lerPresets(), atual = u.cardStateCustomizer, nosso = atual.includes(MARCA_DE_NOVO) || atual.includes(MARCA_DIFICIL);
+            const { u } = await lerPresets(), atual = u.cardStateCustomizer, nosso = agendamentoNosso(atual);
             if (atual.trim() && !nosso) return;
-            const semPassos = u.allConfig.every((x) => !x.config.config.learnSteps.length && !x.config.config.relearnSteps.length), quer = !u.fsrs ? "" : semPassos ? DE_NOVO : DIFICIL_SAI;
+            const semPassos = u.allConfig.every((x) => !x.config.config.learnSteps.length && !x.config.config.relearnSteps.length), quer = !u.fsrs ? "" : semPassos ? SEM_MINUTOS : COM_PASSOS;
             if (quer !== atual) await backend.setConfigJson({ key: "cardStateCustomizer", valueJson: new TextEncoder().encode(JSON.stringify(quer)), undoable: false }, quieto);
         }).catch((erro) => console.error("Modo simples:", erro));
         return fila;
@@ -192,7 +194,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
         const revisoes = Number(await db.scalar("select count(*) from revlog where type=1 and ease>0") ?? 0), dias = u.daysSinceLastFsrsOptimize, otimizado = dias ? agora - dias * 86400000 : cfg.otimizado;
         const motor = h("input", { type: "checkbox", switch: "", class: "ms-chave", "aria-label": "FSRS sempre ligado e otimizado", onchange: () => { guardar({ motor: motor.checked }); void cuidarDoMotor(revisoes).then(atualizar); } });
         motor.checked = cfg.motor !== false;
-        const estadoDoMotor = !motor.checked ? "Desligado: o app não mexe no FSRS" : otimizado ? `Última otimização: ${quando(otimizado, agora)}. Refaz a cada mês` : `Otimiza sozinho com ${REVISOES_PARA_OTIMIZAR} revisões. Você tem ${revisoes}`;
+        const estadoDoMotor = !motor.checked ? "Desligado: o app não mexe no FSRS" : otimizado ? `Última otimização: ${quando(otimizado, agora)}. Refaz a cada ${diasEntreAjustes(revisoes) === 7 ? "semana" : "mês"}` : `Otimiza sozinho com ${REVISOES_PARA_OTIMIZAR} revisões. Você tem ${revisoes}`;
         const comLimite = (await Promise.all((await backend.getDeckNames({ skipEmptyDefault: true, includeFiltered: false }, quieto)).entries.map((e) => backend.getDeck({ did: e.id }, quieto))))
             .filter((d) => d.kind.case === "normal" && String(d.kind.value.configId) === id && (d.kind.value.newLimit !== undefined || d.kind.value.reviewLimit !== undefined)).map((d) => d.name.split("::").at(-1));
         const restaurar = botao("Voltar aos valores de antes", async () => {
@@ -209,6 +211,8 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             void mudar(repete.checked ? DE_FABRICA : SEM_PASSOS).then(cuidarDosPassos);
         } });
         repete.checked = c.learnSteps.length > 0;
+        const freio = ponte.novosDoPlano && h("input", { type: "checkbox", switch: "", class: "ms-chave", "aria-label": "Pausar novos quando atrasar", onchange: () => void ponte.novosDoPlano.ligarFreio(freio.checked) });
+        if (freio) freio.checked = ponte.novosDoPlano.freioLigado();
         const retencoes = [...new Set([80, 85, 88, 90, 92, 95, porcento])].sort((a, b) => a - b).map((v) => [String(v), `${v}%`]);
         const nota = h("p", { class: "pe-ft" }), notaBotoes = () => { nota.textContent = ler().botoes === 4 ? "De novo: errei ou não lembrei. Difícil, Bom e Fácil: acertei, com mais ou menos esforço. Se errou, não use Difícil." : "Errei grava De novo e Acertei grava Bom. Você decide mais rápido, e o Anki calcula a data do mesmo jeito."; };
         const segmento = h("div", { class: "pe-sg ms-doisbt", role: "group", "aria-label": "Quantidade de botões" }, [2, 4].map((q) => h("button", { type: "button", "aria-pressed": String(ler().botoes === q), onclick: (e) => {
@@ -221,7 +225,7 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             h("header", { class: "ms-cab" }, h("button", { type: "button", class: "ms-rd", "aria-label": "Voltar", onclick: fechar }, icone("volta")), h("h1", { tabindex: "-1" }, "Ajustes")),
             usados.length > 1 && h("div", { class: "pe-ls", style: "margin-bottom:12px" }, linha("Vale para", lista("Vale para", usados.map((x) => [String(x.config.id), `${x.config.name} (${plural(x.useCount, "deck", "decks")})`]), id, (v) => { escolhido = v; void atualizar(); }))),
             h("div", { class: "pe-ls" },
-                comLimite.length ? abre("Novos por dia", escolherNovos, "Escolha por deck ou para todos") : linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada deck"),
+                comLimite.length ? abre("Novos por dia", escolherNovos, "Um total para o dia ou por deck") : linha("Novos por dia", passo("novos por dia", c.newPerDay, 0, 9999, 1, (v) => void mudar({ newPerDay: v })), "Em cada deck"),
                 linha("Revisões por dia", passo("revisões por dia", c.reviewsPerDay, 0, 9999, 10, (v) => void mudar({ reviewsPerDay: v })), "Em cada deck"),
                 linha("Lembrar de", u.fsrs ? lista("Lembrar de", retencoes, String(porcento), (v) => void mudar({ desiredRetention: Number(v) / 100 })) : h("button", { type: "button", class: "ms-ligar", onclick: (e) => void ligarFsrs(e.currentTarget, id, c.desiredRetention) }, "Ligar"), u.fsrs ? "Quanto maior, mais revisões" : "FSRS desligado. Ele calcula melhor a hora de cada cartão voltar"),
                 linha("Botões", segmento)),
@@ -229,7 +233,8 @@ export function criarAjustes({ api, ler, guardar, telaMudou, aoFechar, refazerPe
             comLimite.length > 0 && h("p", { class: "pe-aviso" }, `${comLimite.slice(0, 3).join(", ")}${comLimite.length > 3 ? ` e mais ${comLimite.length - 3}` : ""}: ${comLimite.length === 1 ? "tem limite próprio, que vale" : "têm limite próprio, que vale"} no lugar destes. O Plano de estudo usa esse limite.`),
             h("div", { class: "pe-hd" }, "Motor do Anki"),
             h("div", { class: "pe-ls" }, h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "FSRS sempre ligado e otimizado", h("small", null, estadoDoMotor)), motor),
-                u.fsrs && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Repetir no mesmo dia", h("small", null, "Como no Anki: o cartão novo volta em minutos e, se você acertar, passa para dias. Desligado, vai direto para dias")), repete)),
+                u.fsrs && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Repetir no mesmo dia", h("small", null, "Como no Anki: o cartão novo volta em minutos e, se você acertar, passa para dias. Desligado, vai direto para dias")), repete),
+                freio && h("label", { class: "pe-rw" }, h("span", { class: "pe-g" }, "Pausar novos quando atrasar", h("small", null, "Com mais de 50 atrasados, os novos param e voltam aos poucos")), freio)),
             h("div", { class: "pe-hd" }, "Dias leves"),
             h("div", { class: "pe-ls" }, h("p", { class: "pe-s", style: "padding:14px 16px 8px" }, "Menos revisões nos dias marcados. Vale para as próximas respostas, não para o que já está marcado."),
                 h("div", { class: "ms-semana" }, DIAS_DA_SEMANA.map((d, i) => h("button", { type: "button", "aria-label": d, "aria-pressed": String(leves[i]), onclick: (e) => {

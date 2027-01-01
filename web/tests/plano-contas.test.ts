@@ -100,3 +100,37 @@ test("limites: a soma dos decks é a conta da prova, todo dia, e nenhum cartão 
     }
     assert.ok(dias <= 63, String(dias));
 });
+
+test("freio: para com mais de 50, volta em três dias e respeita quem liberou", () => {
+    assert.equal(c.passoDoFreio(null, 50, 10), null);
+    const para = c.passoDoFreio(null, 51, 10);
+    assert.deepEqual(para, { nivel: 0, dia: 10 });
+    assert.equal(c.passoDoFreio(para, 90, 11), para);
+    const um = c.passoDoFreio(para, 50, 11);
+    assert.deepEqual(um, { nivel: 1, dia: 11 });
+    assert.equal(c.passoDoFreio(um, 3, 11), um);
+    const dois = c.passoDoFreio(um, 3, 12);
+    assert.deepEqual([dois, c.passoDoFreio(dois, 3, 13), c.passoDoFreio(dois, 60, 13)], [{ nivel: 2, dia: 12 }, null, { nivel: 0, dia: 13 }]);
+    const livre = { liberado: true };
+    assert.deepEqual([c.passoDoFreio(livre, 80, 14), c.passoDoFreio(livre, 20, 14)], [livre, null]);
+    assert.deepEqual([0, 1, 2].map((k) => c.comFreio(20, k)), [0, 7, 14]);
+});
+test("total do dia: divide, dá o dobro a uma, e a parte de quem acabou vai para as outras", () => {
+    const d = (...r) => r.map((restam, i) => ({ did: "abcd"[i], restam, peso: 1 })), v = (m) => [...m.values()];
+    assert.deepEqual(v(c.repartirTotal(20, d(242, 397, 141, 97))), [5, 5, 5, 5]);
+    assert.deepEqual(v(c.repartirTotal(20, d(242, 397, 141, 97).map((x) => ({ ...x, peso: x.did === "b" ? 2 : 1 })))), [4, 8, 4, 4]);
+    assert.deepEqual(v(c.repartirTotal(20, d(242, 397, 0, 2))), [9, 9, 0, 2]);
+    assert.deepEqual(v(c.repartirTotal(20, d(3, 0, 0, 2))), [3, 0, 0, 2]);
+    assert.deepEqual(v(c.repartirTotal(20, d(242, 397, 141, 97).map((x) => ({ ...x, plano: x.did === "a" ? 14 : 0 })))), [16, 2, 1, 1]);
+    for (let q = 0; q < 60; q++) for (const r of [[1, 2, 3, 4], [50, 0, 7, 1], [9, 9, 9, 9]]) {
+        const p = v(c.repartirTotal(q, d(...r)));
+        assert.equal(p.reduce((t, x) => t + x, 0), Math.min(q, r.reduce((t, x) => t + x, 0)));
+        assert.ok(p.every((x, i) => x <= r[i]));
+    }
+});
+test("total e recuperação juntos: quem recupera não recebe novos, e a soma continua a mesma", () => {
+    const base = { arvore: T, atrasados: new Map([["adm", 500]]), vencemHoje: new Map(), baralhoDoNovo: new Map(), hojeISO: "2026-12-31", provas: [], partes: new Map(), total: { q: 20, mais: null }, raizes: ["dir", "por"], restam: new Map([["adm", 100], ["con", 100], ["por", 100]]) };
+    const l = c.limitesDoPlano({ ...base, recs: [] }), r = c.limitesDoPlano({ ...base, recs: [{ did: "dir", cota: 50 }] });
+    assert.deepEqual([l.get("dir").new, l.get("por").new, l.get("adm").new], [10, 10, 10]);
+    assert.deepEqual([r.get("dir").new, r.get("adm").new, r.get("por").new], [0, 0, 20]);
+});

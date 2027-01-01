@@ -326,8 +326,9 @@ export default {
             abertas = l.length;
             if (fechou && document.querySelector(".ms-topo")) setTimeout(() => void perguntarSeFalta(), 350);
         });
-        ponte.aoMudar = () => {
+        ponte.aoMudar = (limites) => {
             if (ponte.provas.length && ler().dataDaProva) guardar({ dataDaProva: undefined });
+            if (limites) return void aoVoltar(); // o freio ou o total mudou o que falta hoje
             if (document.querySelector(".ms-topo")) desenhar();
         };
         ponte.estudarCartoes = (cids, nome) => estudo.estudarCartoes(cids, nome);

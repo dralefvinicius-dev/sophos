@@ -18,7 +18,7 @@ const FILTRO = { falhas: 4, entrada: 5, esquecendo: 8, atrasoRelativo: 10 };
 const FILA = { esquecendo: 7, atrasoRelativo: 12 };
 const quieto = { alertOnError: false };
 
-const vazio = () => ({ v: 1, recs: [], provas: [], base: {}, soltos: {}, ordem: {}, filtrados: {}, avisos: [], dia: null });
+const vazio = () => ({ v: 1, recs: [], provas: [], base: {}, soltos: {}, ordem: {}, filtrados: {}, avisos: [], dia: null, total: null, freio: null, freados: {} });
 const doMotor = (v) => v ?? null;
 const paraMotor = (v) => v ?? undefined;
 const CAMPOS = { review: "reviewLimit", new: "newLimit" };
@@ -194,14 +194,20 @@ export function criarMotor(api) {
     // --- gravar os limites
 
     async function aplicarLimites(estado, alvo, foto) {
-        const dids = new Set([...alvo.keys(), ...Object.keys(estado.base), ...Object.keys(estado.soltos)]);
+        // o freio fica por cima do plano: sai antes da conta e volta depois, e por isso os dois não se misturam
+        const nivel = estado.freio && !estado.freio.liberado ? estado.freio.nivel : null, recuperando = new Set(estado.recs.flatMap((r) => foto.arvore.abaixo(r.did)));
+        const dids = new Set([...alvo.keys(), ...Object.keys(estado.base), ...Object.keys(estado.soltos), ...Object.keys(estado.freados), ...(nivel === null ? [] : foto.raizes.flatMap(foto.arvore.abaixo))]);
         for (const d of dids) {
             const deck = await backend.getDeck({ did: BigInt(d) }, quieto).catch(() => null);
             if (deck?.kind.case !== "normal") {
                 delete estado.base[d];
                 delete estado.soltos[d];
+                delete estado.freados[d];
                 continue;
             }
+            const inicial = JSON.stringify([deck.kind.value.newLimit, deck.kind.value.reviewLimit]), freado = estado.freados[d];
+            delete estado.freados[d];
+            if (freado && doMotor(deck.kind.value.newLimit) === freado.posto) deck.kind.value.newLimit = paraMotor(freado.era);
             const normal = deck.kind.value, quer = alvo.get(d) ?? {}, c = deck.common;
             const feitos = c && c.lastDayStudied === foto.hoje ? Math.max(0, c.reviewStudied) + Math.max(0, c.newStudied) : 0;
             let novo = quer.new;
@@ -211,20 +217,29 @@ export function criarMotor(api) {
                 if (normalDele < quer.newMin) novo = quer.newMin;
             }
             const pedido = { review: quer.review === undefined ? undefined : quer.review + feitos, new: novo };
-            let mudou = false;
             for (const campo of ["review", "new"]) {
                 const atual = doMotor(normal[CAMPOS[campo]]);
                 const r = contas.decidirCampo(atual, estado.base[d]?.[campo], pedido[campo], !!estado.soltos[d]?.[campo]);
                 (estado.base[d] ??= {})[campo] = r.guardado;
                 (estado.soltos[d] ??= {})[campo] = r.solto || undefined;
-                if (r.valor !== atual) {
-                    normal[CAMPOS[campo]] = paraMotor(r.valor);
-                    mudou = true;
-                }
+                if (r.valor !== atual) normal[CAMPOS[campo]] = paraMotor(r.valor);
             }
             for (const lista of [estado.base, estado.soltos]) if (!lista[d].review && !lista[d].new) delete lista[d];
-            if (mudou) await backend.updateDeck(deck, quieto);
+            if (nivel !== null && !recuperando.has(d)) {
+                const era = doMotor(normal.newLimit), posto = contas.comFreio(era ?? (await presetDe(d)).config.newPerDay, nivel);
+                estado.freados[d] = { era, posto };
+                normal.newLimit = posto;
+            }
+            if (JSON.stringify([normal.newLimit, normal.reviewLimit]) !== inicial) await backend.updateDeck(deck, quieto);
         }
+    }
+    /** Os novos que cada baralho tinha quando o dia começou: os que restam e os que já foram vistos hoje. Assim a divisão não muda no meio do dia. */
+    async function novosDoDia(foto) {
+        const restam = new Map(), mais = (d, q) => restam.set(d, (restam.get(d) ?? 0) + q);
+        for (const d of foto.baralhoDoNovo.values()) mais(d, 1);
+        const vistos = await db.all("select case when odid then odid else did end d, count(*) from cards where id in (select cid from revlog where ease>0 group by cid having min(id)>=?) group by d", (foto.viraEm - 86400) * 1000);
+        for (const [d, q] of vistos) mais(String(d), Number(q));
+        return restam;
     }
     async function presetDe(d) {
         const u = await backend.getDeckConfigsForUpdate({ did: BigInt(d) }, quieto);
@@ -342,6 +357,13 @@ export function criarMotor(api) {
             await mudar(estado, foto);
             estado.provas = (await vizinhas(eram, estado.provas, foto)).provas;
         }
+        if (!soLer) {
+            // quem já está em recuperação tem a sua cota: não conta para parar os outros
+            const emRecuperacao = new Set(estado.recs.flatMap((r) => foto.arvore.abaixo(r.did))), atrasados = [...foto.atrasados].reduce((t, [d, q]) => t + (emRecuperacao.has(d) ? 0 : q), 0);
+            const era = estado.freio;
+            estado.freio = estado.semFreio ? null : contas.passoDoFreio(era, atrasados, foto.hoje);
+            if (era && !era.liberado && !estado.freio && !estado.semFreio) estado.avisos.push({ id: `${Date.now()}-freio`, texto: "Fila em dia: os cartões novos voltaram ao número de antes." });
+        }
         const avisar = (texto) => estado.avisos.push({ id: `${Date.now()}-${estado.avisos.length}`, texto });
 
         for (const r of [...estado.recs]) {
@@ -360,10 +382,13 @@ export function criarMotor(api) {
         }
         const analise = await analisar(estado.provas, foto);
         const virouODia = estado.dia !== foto.hoje;
-        const temPlano = estado.recs.length || estado.provas.length || Object.keys(estado.base).length || Object.keys(estado.ordem).length || Object.keys(estado.filtrados).length;
-        const mudouPlano = JSON.stringify([estado.recs.map((r) => r.did), estado.provas]) !== JSON.stringify([JSON.parse(antes).recs.map((r) => r.did), JSON.parse(antes).provas]);
+        const temPlano = estado.recs.length || estado.provas.length || estado.total || estado.freio || Object.keys(estado.freados).length || Object.keys(estado.base).length || Object.keys(estado.ordem).length || Object.keys(estado.filtrados).length;
+        const chave = (e) => JSON.stringify([e.recs.map((r) => r.did), e.provas, e.total, e.freio]), mudouPlano = chave(estado) !== chave(JSON.parse(antes));
+        // matéria nova ou apagada: o total se divide de novo
+        const mudouRaizes = !!estado.total && JSON.stringify(estado.raizes) !== JSON.stringify(foto.raizes);
+        let mexeu = false;
 
-        if (!soLer && ((temPlano && virouODia) || mudouPlano || forcar)) {
+        if (!soLer && ((temPlano && virouODia) || mudouPlano || mudouRaizes || forcar)) {
             if (foto.fsrs) {
                 for (const p of estado.provas.filter((x) => analise.porProva.get(x.id).fase === "reta")) {
                     await completarDatas(api, await buscar(`(${buscaDaProva(p, foto)}) is:review`));
@@ -371,7 +396,9 @@ export function criarMotor(api) {
             }
             const { val: ponto } = await backend.addCustomUndoEntry({ val: NOME_DESFAZER }, quieto);
             const provas = estado.provas.map((p) => ({ ...p, dids: p.dids.filter((d) => foto.nome.has(d)) }));
-            const alvo = contas.limitesDoPlano({ recs: estado.recs, provas, partes: analise.partes, arvore: foto.arvore, atrasados: foto.atrasados, vencemHoje: foto.vencemHoje, baralhoDoNovo: foto.baralhoDoNovo, hojeISO: foto.hojeISO });
+            const alvo = contas.limitesDoPlano({ recs: estado.recs, provas, partes: analise.partes, arvore: foto.arvore, atrasados: foto.atrasados, vencemHoje: foto.vencemHoje, baralhoDoNovo: foto.baralhoDoNovo, hojeISO: foto.hojeISO, total: estado.total, raizes: foto.raizes, restam: estado.total ? await novosDoDia(foto) : undefined });
+            estado.raizes = estado.total ? foto.raizes : undefined;
+            mexeu = true;
             await aplicarOrdem(estado, foto);
             await aplicarLimites(estado, alvo, foto);
             await aplicarFiltrados(estado, foto, analise);
@@ -382,7 +409,7 @@ export function criarMotor(api) {
         } else if (JSON.stringify(estado) !== antes) {
             await gravar(estado);
         }
-        return { estado, foto, analise };
+        return { estado, foto, analise, mexeu };
     }
 
     // uma operação por vez, para duas telas não gravarem por cima uma da outra
@@ -392,15 +419,15 @@ export function criarMotor(api) {
     return {
         /** Extensão desligada: devolve tudo ao que era, mas guarda o plano para quando voltar. */
         desligar: () => naFila(async () => {
-            const estado = await ler(), { recs, provas } = estado;
-            if (!recs.length && !provas.length) return;
+            const estado = await ler(), { recs, provas, total } = estado;
+            if (!recs.length && !provas.length && !total && !estado.freio) return;
             const { val: ponto } = await backend.addCustomUndoEntry({ val: NOME_DESFAZER }, quieto);
             const foto = await fotografar();
-            Object.assign(estado, { recs: [], provas: [], dia: null });
+            Object.assign(estado, { recs: [], provas: [], total: null, freio: null, dia: null });
             await aplicarOrdem(estado, foto);
             await aplicarLimites(estado, new Map(), foto);
             await aplicarFiltrados(estado, foto, { porProva: new Map() });
-            await gravar({ ...estado, recs, provas });
+            await gravar({ ...estado, recs, provas, total });
             await backend.mergeUndoEntries({ val: ponto }, quieto);
         }),
         atualizar: (opcoes) => naFila(() => executar(null, opcoes)),

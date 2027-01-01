@@ -24,13 +24,17 @@ export const revisoesPara = (novos, atual = 200) => Math.max(atual, novos * 10);
 /** Já estuda no Anki há tempo? Então os limites são escolha da pessoa, e o app não pergunta sozinho. */
 export const veterano = (respostas, primeira, agora) => respostas > 1000 || (respostas > 0 && agora - primeira > 30 * 86400000);
 
-/** Com menos que isto, o FSRS ainda tem pouco com o que aprender ("a few hundred", no manual do Anki). */
-export const REVISOES_PARA_OTIMIZAR = 300;
 /**
- * O manual do Anki recomenda otimizar uma vez por mês. `dias` é a conta do próprio motor, que vale também para
+ * Com menos que isto, o FSRS ainda tem pouco com o que aprender. O manual do Anki fala em "algumas centenas"; em 36
+ * estudantes simulados no motor, começar com 100 e refazer toda semana errou um pouco menos que com 300 e por mês.
+ */
+export const REVISOES_PARA_OTIMIZAR = 100;
+/**
+ * Toda semana até 1.000 revisões, quando cada uma ainda ensina muito; depois uma vez por mês, como recomenda o manual. `dias` é a conta do próprio motor, que vale também para
  * quem otimiza em outro aparelho; ele devolve 0 quando nunca foi feita, e aí vale a data guardada aqui.
  */
-export const horaDeOtimizar = ({ revisoes, dias, ultima, agora }) => revisoes >= REVISOES_PARA_OTIMIZAR && (dias ? dias >= 30 : !ultima || agora - ultima >= 30 * 86400000);
+export const diasEntreAjustes = (revisoes) => (revisoes < 1000 ? 7 : 30);
+export const horaDeOtimizar = ({ revisoes, dias, ultima, agora }) => revisoes >= REVISOES_PARA_OTIMIZAR && (dias ? dias >= diasEntreAjustes(revisoes) : !ultima || agora - ultima >= diasEntreAjustes(revisoes) * 86400000);
 
 /** Dias seguidos de estudo. `dias` = há quantos dias foi cada estudo (0 = hoje). Hoje ainda em aberto não quebra. */
 export function sequencia(dias) {
@@ -128,45 +132,77 @@ export const aPartirDe = (q, hora) => (q > 1 && hora.startsWith("às ") ? `a par
 /** Em quantos dias os cartões novos de um deck acabam, vendo `porDia`. */
 export const diasParaVerTudo = (faltam, porDia) => Math.ceil(faltam / Math.max(1, porDia));
 /**
- * De novo em 10 minutos; Difícil, Bom e Fácil em dias. É o "Agendamento personalizado" do próprio Anki, para decks
- * sem passos: os dias continuam sendo os do FSRS, só o prazo do erro muda (sem isto, 5 horas no novo e 1 dia no antigo).
+ * O que o app acrescenta aos botões, pelo "Agendamento personalizado" do próprio Anki (`cardStateCustomizer`). Os dias são
+ * sempre os do FSRS, e a memória que ele calcula é gravada como está: aqui só muda o prazo.
+ * O motor não diz quais foram os últimos botões, então cada Difícil seguido é contado no próprio cartão (`customData`, do
+ * Anki): `dif` enquanto ele está nos minutos, `dd` quando já está em dias. Qualquer outro botão apaga a conta.
+ * No fim, `ORDEM` garante De novo <= Difícil <= Bom < Fácil: quem acertou melhor nunca volta antes.
  */
-export const MARCA_DE_NOVO = "Sophos: De novo volta em 10 minutos";
-export const DE_NOVO = `// ${MARCA_DE_NOVO}
-const estado = (s) => s.normal ?? s.filtered?.rescheduling?.originalState;
+const INICIO = `const estado = (s) => s?.normal ?? s?.filtered?.rescheduling?.originalState;
+const minutos = (e) => e?.relearning?.learning ?? e?.learning;
+const antes = estado(states.current), certo = estado(states.hard), bom = estado(states.good), facil = estado(states.easy), conta = { ...customData.hard };
+// no prazo máximo do deck o motor dá o mesmo prazo a todos, e aí ninguém passa dele
+const noMaximo = !!antes?.review && !!bom?.review && bom.review.scheduledDays >= facil?.review?.scheduledDays;
+for (const b of ["again", "hard", "good", "easy"]) { delete customData[b].dif; delete customData[b].dd; }
+const emDias = (e, curto) => {
+    e.review = { easeFactor: 2.5, lapses: 0, leeched: false, ...e.relearning?.review, ...(curto.memoryState && { memoryState: curto.memoryState }), elapsedDays: 0, scheduledDays: 1 };
+    delete e.relearning;
+    delete e.learning;
+};
+if (antes?.review && certo?.review) {
+    customData.hard.dd = Math.min(2, (conta.dd ?? 0) + 1);
+    if (conta.dd) certo.review.scheduledDays = Math.max(1, Math.min(certo.review.scheduledDays, antes.review.scheduledDays));
+}`;
+const ORDEM = `if (certo && bom && facil?.review) {
+    const segundos = (e) => (minutos(e) ? minutos(e).scheduledSecs : e.review.scheduledDays * 86400);
+    // já houve Difícil nos minutos: o Bom tira o cartão do dia, com o prazo do FSRS
+    if (minutos(bom) && (conta.dif || segundos(certo) >= segundos(bom))) {
+        const passo = minutos(bom), firme = (e) => e.memoryState?.stability ?? 1, naMeta = facil.review.scheduledDays / firme(facil.review);
+        emDias(bom, passo);
+        // a estabilidade é o prazo para lembrar 90%; com outra meta, o Fácil mostra a proporção
+        bom.review.scheduledDays = Math.max(1, Math.round(firme(passo) * (Math.abs(facil.review.scheduledDays - firme(facil.review)) <= 1 || Math.abs(naMeta - 1) < 0.2 ? 1 : naMeta)));
+        bom.review.scheduledDays = Math.max(1, Math.min(bom.review.scheduledDays, facil.review.scheduledDays - 1));
+    }
+    if (bom.review) {
+        // dois Difíceis seguidos seguraram o prazo: Bom e Fácil crescem a partir do prazo real, sem salto
+        if (antes?.review && conta.dd >= 2) {
+            const base = Math.max(antes.review.scheduledDays, antes.review.elapsedDays ?? 0);
+            bom.review.scheduledDays = Math.min(bom.review.scheduledDays, Math.max(base + 1, Math.round(base * 2.5)));
+            facil.review.scheduledDays = Math.min(facil.review.scheduledDays, Math.max(base + 2, Math.round(base * 4)));
+        }
+        if (!noMaximo) {
+            const dificil = certo.review?.scheduledDays ?? 0;
+            bom.review.scheduledDays = Math.max(bom.review.scheduledDays, dificil > 1 || bom.review.scheduledDays > 1 ? dificil + 1 : 1);
+            facil.review.scheduledDays = Math.max(facil.review.scheduledDays, bom.review.scheduledDays + 1);
+        }
+    }
+}`;
+/** Com os passos do Anki, o Difícil repetiria o mesmo passo para sempre. Aqui são os minutos do Anki, depois 30, depois amanhã. Com um Difícil no meio, o Bom já vai para dias: em 10 minutos ele voltaria antes do Difícil. */
+export const COM_PASSOS = `// Sophos: Difícil insiste em 6 e 30 minutos, e os botões ficam em ordem
+${INICIO}
+const curto = minutos(certo);
+if (curto) {
+    const vez = (minutos(antes) ? conta.dif ?? 0 : 0) + 1;
+    if (vez >= 3) emDias(certo, curto);
+    else {
+        customData.hard.dif = vez;
+        if (vez === 2) curto.scheduledSecs = Math.max(1800, curto.scheduledSecs);
+    }
+}
+${ORDEM}`;
+/** Sem passos ("Repetir no mesmo dia" desligado): De novo em 10 minutos, o resto em dias. Sem isto, 5 horas no novo e 1 dia no antigo. */
+export const SEM_MINUTOS = `// Sophos: De novo volta em 10 minutos, e os botões ficam em ordem
+${INICIO}
 const erro = estado(states.again);
 if (erro?.review) {
     const review = erro.review;
     delete erro.review;
     erro.relearning = { review, learning: { remainingSteps: 0, scheduledSecs: 600, elapsedSecs: 0, ...(review.memoryState && { memoryState: review.memoryState }) } };
-} else if (erro?.relearning ?? erro?.learning) (erro.relearning?.learning ?? erro.learning).scheduledSecs = 600;
-for (const s of [states.hard, states.good]) {
-    const certo = estado(s), curto = certo?.relearning?.learning ?? certo?.learning;
-    if (!curto) continue;
-    const memoria = curto.memoryState && { memoryState: curto.memoryState };
-    certo.review = { easeFactor: 2.5, lapses: 0, leeched: false, ...certo.relearning?.review, ...memoria, elapsedDays: 0, scheduledDays: 1 };
-    delete certo.relearning;
-    delete certo.learning;
-}`;
-/**
- * Com os passos do Anki (1 e 10 minutos), "Difícil" repete o mesmo passo para sempre. Aqui a primeira vez é a do Anki;
- * se a resposta é Difícil outra vez, o cartão sai para o dia seguinte. O motor não diz qual foi o último botão, então o
- * primeiro Difícil deixa uma marca no próprio cartão (customData, do Anki), que some na resposta seguinte.
- */
-export const MARCA_DIFICIL = "Sophos: Difícil repetido sai do dia";
-export const DIFICIL_SAI = `// ${MARCA_DIFICIL}
-const estado = (s) => s?.normal ?? s?.filtered?.rescheduling?.originalState;
-const antes = estado(states.current), passo = antes?.relearning?.learning ?? antes?.learning;
-const certo = estado(states.hard), curto = certo?.relearning?.learning ?? certo?.learning;
-const repetido = !!passo && (customData.hard.dif === 1 || passo.scheduledSecs >= 300);
-for (const b of ["again", "hard", "good", "easy"]) delete customData[b].dif;
-if (curto && !repetido) customData.hard.dif = 1;
-if (curto && repetido) {
-    const memoria = curto.memoryState && { memoryState: curto.memoryState };
-    certo.review = { easeFactor: 2.5, lapses: 0, leeched: false, ...certo.relearning?.review, ...memoria, elapsedDays: 0, scheduledDays: 1 };
-    delete certo.relearning;
-    delete certo.learning;
-}`;
+} else if (minutos(erro)) minutos(erro).scheduledSecs = 600;
+for (const e of [certo, estado(states.good)]) if (minutos(e)) emDias(e, minutos(e));
+${ORDEM}`;
+/** O texto é do app, e não da pessoa? Vale também para os de versões anteriores. */
+export const agendamentoNosso = (js) => js.startsWith("// Sophos: ");
 /** A hora em que volta quem ainda aparece hoje: "às 21:40" ou, depois da meia-noite, "amanhã". */
 export function horaDaVolta(ms, agora) {
     const d = new Date(ms), mesmoDia = d.toDateString() === new Date(agora).toDateString();

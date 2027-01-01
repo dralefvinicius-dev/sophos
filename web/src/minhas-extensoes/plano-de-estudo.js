@@ -9,7 +9,7 @@
  *
  * As contas ficam em plano-contas.js e o que mexe na coleção, em plano-motor.js.
  */
-import { andamento, devePerguntar, graficoDaFila, opcoesDeRecuperacao, precisaRecuperar } from "./plano-contas.js";
+import { andamento, devePerguntar, graficoDaFila, MUITOS_ATRASADOS, opcoesDeRecuperacao, precisaRecuperar } from "./plano-contas.js";
 import { botao, cartoes, criarFolha, CSS_COMUM, dias, h, maiuscula, n, novosPorDia, plural, ponte } from "./comum.js";
 import { criarMotor } from "./plano-motor.js";
 import { vigiarToqueDuplo } from "./toque-duplo.js";
@@ -296,6 +296,12 @@ export default {
                 const fila = foto.somar(foto.atrasados, r.did), a = andamento(r, fila, foto.hoje);
                 blocos.push(h("button", { type: "button", class: "pe-cd", style: "width:100%;text-align:left", onclick: () => verRecuperacao(r.did) }, h("h3", null, `Recuperando ${r.nome}`), h("small", null, `${dia(a, r)}, faltam ${n(fila)}`), h("div", { class: "pe-pb" }, h("i", { style: `width:${Math.round(a.feito * 100)}%` }))));
             }
+            if (estado.freio && !estado.freio.liberado) {
+                const { nivel } = estado.freio, atrasados = [...foto.atrasados.values()].reduce((t, q) => t + q, 0);
+                blocos.push(h("div", { class: "pe-cd pe-freio", role: "status" }, h("h3", null, nivel ? "Os novos estão voltando" : `Novos em pausa: ${n(atrasados)} atrasados`),
+                    h("p", { class: "pe-s" }, nivel ? `Hoje ${nivel === 1 ? "entra um terço" : "entram dois terços"} dos novos. ${nivel === 1 ? "Em 2 dias" : "Amanhã"} volta tudo, se a fila não crescer.` : `Com ${n(MUITOS_ATRASADOS)} ou menos, eles voltam sozinhos, um pouco por dia. Primeiro, as revisões.`),
+                    h("div", { class: "pe-dupla" }, botao("Liberar os novos", comEspera(() => mudar((e) => { e.freio = atrasados > MUITOS_ATRASADOS ? { liberado: true } : null; })), "q"))));
+            }
             const lista = await ofertas();
             if (minha !== rodada) return;
             const agoraNao = botao("Agora não", () => {
@@ -334,7 +340,8 @@ export default {
             casa.replaceChildren(...blocos);
             casa.classList.toggle("uma-prova", estado.provas.length === 1);
             ponte.provas = [...estado.provas].sort((x, y) => x.data.localeCompare(y.data)).map((p) => ({ id: p.id, nome: p.nome, falta: contagem(analise.porProva.get(p.id)) }));
-            ponte.aoMudar?.();
+            ponte.aoMudar?.(dados.mexeu);
+            dados.mexeu = false;
             const cadastrar = document.querySelector(".pe-cadastrar");
             if (cadastrar) cadastrar.hidden = estado.provas.length > 0;
         }
@@ -368,6 +375,20 @@ export default {
         // o número de novos escolhido à mão vale mais que o plano, até a pessoa devolver
         ponte.novosDoPlano = {
             era: (did) => dados?.estado.base[did]?.new?.era,
+            /** O número que vale sem o freio; undefined se o deck não está freado. */
+            semFreio: (did) => dados?.estado.freados[did]?.era,
+            freado: (did) => !!dados?.estado.freados[did],
+            freio: () => (dados?.estado.freio && !dados.estado.freio.liberado ? dados.estado.freio.nivel : null),
+            total: () => dados?.estado.total ?? null,
+            freioLigado: () => !dados?.estado.semFreio,
+            ligarFreio: (sim) => mudar((e) => { e.semFreio = sim ? undefined : true; }, { forcar: true }),
+            /** Um total só para todas as matérias; null volta ao que cada uma tinha. */
+            definirTotal: (total) => mudar((e) => {
+                e.total = total;
+                if (total) for (const g of [e.soltos, e.base]) for (const d of Object.keys(g)) if (g === e.soltos) delete g[d].new;
+            }, { forcar: true }),
+            /** Muda o número de um deck que está freado: vale assim que o freio sair. */
+            porBaixoDoFreio: (dids, q) => mudar((e) => { for (const d of dids) if (e.freados[d]) e.freados[d].era = q; }, { forcar: true }),
             devolver: async (dids) => {
                 if (!dados?.estado.provas.length && !dados?.estado.recs.length) return;
                 await mudar((e) => { for (const d of dids) for (const guardado of [e.soltos, e.base]) if (guardado[d]) delete guardado[d].new; }, { forcar: true });

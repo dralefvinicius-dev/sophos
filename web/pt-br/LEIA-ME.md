@@ -61,8 +61,8 @@ dentro de `web`.
 - **Arrastar:** um script dentro do cartão avisa o app por `pycmd("sophos:arrastar:N")`. Só vale com a resposta à vista.
 - **Ajustes:** gravam no preset do deck atual, com os valores de antes guardados para "Voltar aos valores de antes". O
   FSRS fica sempre ligado e otimizado (`cuidarDoMotor`), a não ser que a chave "Motor do Anki" seja desligada.
-- **Otimização do FSRS:** é a do próprio motor (`updateDeckConfigs`, modo 2), feita ao abrir a tela Hoje, com pelo menos 300
-  revisões e uma vez por mês, como o manual do Anki recomenda. Ele só troca os parâmetros se os novos preverem melhor o
+- **Otimização do FSRS:** é a do próprio motor (`updateDeckConfigs`, modo 2), feita ao abrir a tela Hoje, com pelo menos 100
+  revisões: toda semana até 1.000 e depois uma vez por mês, como o manual do Anki recomenda. Ele só troca os parâmetros se os novos preverem melhor o
   histórico. Nenhum cartão é remarcado (`fsrsReschedule: false`).
 - **Letra maior e centralizada:** só nos cartões com o estilo de fábrica do Anki. Cartão personalizado não muda.
 - **Primeiro uso** (`modo-simples-inicio.js`): uma pergunta por tela. Abre sozinho uma vez, com a coleção vazia ou logo
@@ -85,9 +85,9 @@ dentro de `web`.
 ### Quando o cartão volta e quantos novos por dia
 
 - **Passos vazios com FSRS.** Os passos de fábrica (`learnSteps` 1 e 10 min, `relearnSteps` 10 min) são trocados por listas vazias, uma opção do próprio Anki: quem marca a volta é o FSRS. Um cartão novo pede uma resposta (Difícil 1 dia, Bom 2 dias, Fácil 6 a 9 dias). Passos escolhidos pela pessoa não mudam. Desliga em Ajustes > "Repetir no mesmo dia".
-- **De novo em 10 minutos** (`DE_NOVO` em `modo-simples-contas.js`): usa o "Agendamento personalizado" do Anki (`cardStateCustomizer`), no cartão novo e no antigo. Só entra se o campo estiver vazio. O motor soma até 2 min e meio ao acaso.
+- **De novo em 10 minutos** (`SEM_MINUTOS` em `modo-simples-contas.js`): usa o "Agendamento personalizado" do Anki (`cardStateCustomizer`), no cartão novo e no antigo. Só entra se o campo estiver vazio. O motor soma até 2 min e meio ao acaso.
 - **Sem adiantar:** a preferência `learnAheadSecs` passa de 1200 para 0. Com a fila vazia, o estudo acaba e avisa a hora da volta; a tela Hoje se refaz sozinha nessa hora.
-- **Ajuste à memória:** o app otimiza o FSRS sozinho ao abrir, com 300 revisões (respostas em outro dia que não o primeiro), e depois a cada 30 dias.
+- **Ajuste à memória:** o app otimiza o FSRS sozinho ao abrir, com 100 revisões (respostas em outro dia que não o primeiro), toda semana até 1.000 revisões e depois a cada 30 dias. Nunca roda com um cartão aberto: espera a volta à tela Hoje.
 - **Novos por dia** (`modo-simples-novos.js`): grava o limite do próprio deck, que vale acima da configuração e do plano da prova. "Voltar ao número de antes" devolve ao plano.
 - **Mais novos só hoje:** `extendLimits`, do motor.
 - **Desfazer na troca de deck:** `mergeUndoEntries` junta a troca à última resposta.
@@ -145,6 +145,26 @@ O Safari devolve o nome da pasta "Usuário 1" com o acento separado, e o app tom
 ## Passos do Anki no mesmo dia e 20 novos por dia (vale sobre o que está acima)
 
 - O app segue os passos de fábrica do Anki: 1 e 10 minutos, e só então dias. `devolverPassos` põe de volta, uma vez, os que uma versão anterior do app tirou. Sem passos, só com "Repetir no mesmo dia" desligado; aí vale o De novo em 10 minutos.
-- `DIFICIL_SAI` (`cardStateCustomizer`): o primeiro Difícil é o do Anki (6 min); o segundo seguido, ou depois de um Bom, sai para 1 dia. O primeiro deixa a marca `dif` no `customData` do cartão, que some na resposta seguinte.
+- `COM_PASSOS` (`cardStateCustomizer`): Difícil seguido no cartão novo volta em 6 min, depois em 30 min, e no terceiro sai para 1 dia. Em cartão de dias, dois Difíceis seguidos não passam do prazo anterior; a memória gravada é a do FSRS. A conta fica no `customData` do cartão (`dif` nos minutos, `dd` nos dias) e qualquer outro botão a apaga.
+- `ORDEM`, no fim dos dois textos: sempre De novo <= Difícil <= Bom < Fácil (Difícil e Bom só empatam em 1 dia; no prazo máximo do deck todos empatam, como no Anki). Depois de um Difícil nos minutos, o Bom sai do dia com o prazo do FSRS. Depois de dois Difíceis seguidos em dias, Bom vai até 2,5 vezes e Fácil até 4 vezes o prazo real. O teste "os quatro botões ficam sempre em ordem" confere isso nos dois modos.
 - `learnAheadSecs` continua 0: com a fila vazia, o estudo acaba e avisa a hora.
 - `porVinte` (`modo-simples-novos.js`): uma vez só, quem tinha menos de 20 novos por dia passa a 20, pela configuração do deck.
+
+## Freio de novos e total do dia
+
+Os dois moram no motor do Plano de estudo (`plano-motor.js`), que já era o único dono dos limites. Por isso não brigam com a Recuperação nem com as Provas.
+
+- **Freio** (`passoDoFreio`, `estado.freio`): com mais de 50 atrasados no total (vencidos de dias anteriores; um deck em Recuperação não conta), os novos vão a zero. Com 50 ou menos, voltam em três partes, uma por dia. "Liberar os novos" solta na hora e só volta a olhar quando a fila baixar. Em Ajustes, "Pausar novos quando atrasar" desliga (`estado.semFreio`). O limite de antes fica em `estado.freados`, por cima do plano, e volta igual.
+- **Total do dia** (`repartirTotal`, `estado.total = { q, mais }`): um número só, dividido entre os decks de topo. Uma matéria pode receber o dobro. A prova vem primeiro; quem está em recuperação ou na reta final não recebe; a parte de quem acabou vai para as outras. É uma opção: sem escolher, continuam 20 em cada deck.
+
+## Por que 100 revisões
+
+Foram 36 estudantes simulados no próprio motor (memória fraca, média e forte), 120 dias cada. Erro ao prever a memória, nos dias 30 a 120:
+
+| Memória | De fábrica | 300 e todo mês | 100 e toda semana |
+|---|---|---|---|
+| fraca | 5,4 | 2,6 | 2,4 |
+| média | 2,4 | 2,3 | 2,1 |
+| forte | 3,3 | 2,2 | 2,4 |
+
+Em pontos percentuais. Nas primeiras seis semanas, a memória média fica um pouco pior que a de fábrica (3,1 contra 2,3) com qualquer ajuste. 100 e 200 deram quase o mesmo.

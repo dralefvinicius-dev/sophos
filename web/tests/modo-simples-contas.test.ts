@@ -131,7 +131,8 @@ test("a conta dos novos por dia: dias, revisões e minutos", () => {
 });
 
 test("De novo em 10 minutos; os outros em dias, como o FSRS marcou", () => {
-    const rodar = (states: any) => { new Function("states", c.DE_NOVO)(states); return states; };
+    const vazios = () => ({ again: {}, hard: {}, good: {}, easy: {} });
+    const rodar = (states: any) => { new Function("states", "customData", c.SEM_MINUTOS)(states, vazios()); return states; };
     const m = { stability: 1, difficulty: 5 }, rev = (scheduledDays: number) => ({ review: { scheduledDays, elapsedDays: 0, easeFactor: 2.5, lapses: 1, leeched: false, memoryState: m } }), apr = (scheduledSecs: number) => ({ learning: { remainingSteps: 0, scheduledSecs, elapsedSecs: 0, memoryState: m } });
     const novo = rodar({ again: { normal: apr(18360) }, hard: { normal: rev(1) }, good: { normal: rev(2) }, easy: { normal: rev(6) } });
     expect(novo.again.normal.learning.scheduledSecs).toBe(600);
@@ -146,27 +147,126 @@ test("quem espera a hora", () => {
     expect([c.aPartirDe(1, "às 18:08"), c.aPartirDe(2, "às 18:08"), c.aPartirDe(2, "amanhã")]).toEqual(["às 18:08", "a partir das 18:08", "amanhã"]);
 });
 
-test("com passos, o Difícil repetido sai do dia; a primeira vez e os outros botões são os do Anki", () => {
-    const passo = (secs: number) => ({ normal: { learning: { remainingSteps: 2, scheduledSecs: secs, elapsedSecs: 0, memoryState: { stability: 2, difficulty: 5 } } } });
-    const rodar = (current: any, dado: any = {}) => {
-        const states: any = { current, again: passo(60), hard: passo(360), good: passo(600), easy: { normal: { review: { scheduledDays: 9 } } } };
-        const customData: any = Object.fromEntries(["again", "hard", "good", "easy"].map((b) => [b, { ...dado }]));
-        new Function("states", "customData", "ctx", c.DIFICIL_SAI)(states, customData, {});
-        return { states, customData };
-    };
-    for (const s of [rodar({ normal: { new: { position: 1 } } }), rodar(passo(60), { outro: 5 })]) {
-        expect(s.states.hard).toEqual(passo(360));
-        expect(s.customData.hard.dif).toBe(1);
-        expect(s.customData.again.dif).toBeUndefined();
+const botoes = ["again", "hard", "good", "easy"], memo = { stability: 2, difficulty: 5 };
+const passo = (secs: number) => ({ normal: { learning: { remainingSteps: 2, scheduledSecs: secs, elapsedSecs: 0, memoryState: memo } } });
+const emDias = (scheduledDays: number) => ({ normal: { review: { scheduledDays, elapsedDays: 3, lapses: 2, memoryState: memo } } });
+function responder(js: string, states: any, dado: any = {}) {
+    const customData: any = Object.fromEntries(botoes.map((b) => [b, { ...dado }]));
+    new Function("states", "customData", "ctx", js)(states, customData, {});
+    return { states, customData };
+}
+test("com passos, o Difícil seguido vai de 6 a 30 minutos e sai no terceiro; depois do primeiro, o Bom também sai do dia", () => {
+    const facil = () => ({ normal: { review: { scheduledDays: 9, elapsedDays: 0, memoryState: { stability: 9, difficulty: 4 } } } });
+    const rodar = (current: any, dado: any = {}) => responder(c.COM_PASSOS, { current, again: passo(60), hard: passo(360), good: passo(600), easy: facil() }, dado);
+    const um = rodar({ normal: { new: { position: 1 } } }, { outro: 5 }), dois = rodar(passo(60), um.customData.hard), tres = rodar(passo(60), dois.customData.hard);
+    expect(um.states.hard).toEqual(passo(360));
+    expect(dois.states.hard).toEqual(passo(1800));
+    expect(tres.states.hard.normal.learning).toBeUndefined();
+    expect(tres.states.hard.normal.review).toMatchObject({ scheduledDays: 1, memoryState: memo });
+    for (const r of [um, dois, tres]) {
+        expect([r.states.again, r.states.easy]).toEqual([passo(60), facil()]);
+        for (const b of ["again", "good", "easy"]) expect(r.customData[b]).toEqual({ outro: 5 });
     }
-    for (const s of [rodar(passo(60), { dif: 1, outro: 5 }), rodar(passo(600), { outro: 5 })]) {
-        expect(s.states.hard.normal.learning).toBeUndefined();
-        expect(s.states.hard.normal.review).toMatchObject({ scheduledDays: 1, memoryState: { stability: 2 } });
-        expect([s.states.again, s.states.good]).toEqual([passo(60), passo(600)]);
-        expect(s.customData.hard).toEqual({ outro: 5 });
+    expect(tres.customData.hard).toEqual({ outro: 5 });
+    expect(um.states.good).toEqual(passo(600));
+    for (const r of [dois, tres]) expect(r.states.good.normal.review).toMatchObject({ scheduledDays: 2, memoryState: memo });
+    // errou ou acertou no meio: a conta recomeça
+    expect(rodar(passo(60), dois.customData.again).states.hard).toEqual(passo(360));
+});
+test("Difícil duas vezes seguidas em cartão de dias: o prazo não passa do anterior, e a memória é a do FSRS", () => {
+    for (const js of [c.COM_PASSOS, c.SEM_MINUTOS]) {
+        const rodar = (era: number, dado: any = {}) => responder(js, { current: emDias(era), again: js === c.COM_PASSOS ? { normal: { relearning: { review: emDias(1).normal.review, learning: passo(600).normal.learning } } } : emDias(1), hard: emDias(18), good: emDias(30), easy: emDias(50) }, dado);
+        const um = rodar(10), dois = rodar(10, um.customData.hard);
+        expect(um.states.hard).toEqual(emDias(18));
+        expect(dois.states.hard).toEqual(emDias(10));
+        expect([dois.states.good, dois.states.easy]).toEqual([emDias(30), emDias(50)]);
+        expect(rodar(10, dois.customData.hard).states.hard).toEqual(emDias(10));
+        for (const b of ["again", "good", "easy"]) expect(rodar(10, dois.customData[b]).states.hard).toEqual(emDias(18));
+        expect(rodar(40, um.customData.hard).states.hard).toEqual(emDias(18)); // nunca aumenta
+        expect(rodar(10, { dif: 2 }).states.hard).toEqual(emDias(18)); // os minutos não contam aqui
     }
-    // cartão antigo: nada muda
-    const v = { normal: { review: { scheduledDays: 5 } } }, states: any = { current: v, again: v, hard: v, good: v, easy: v };
-    new Function("states", "customData", c.DIFICIL_SAI)(states, { again: {}, hard: {}, good: {}, easy: {} });
-    expect(states.hard).toEqual(v);
+});
+
+// A ordem dos botões: um FSRS de bolso faz os prazos que o motor faria, e o texto do app roda por cima.
+const W = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542];
+const entre = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)), FATOR = 0.9 ** (-1 / W[20]) - 1, D0 = (g: number) => W[4] - Math.exp(W[5] * (g - 1)) + 1;
+function memoria(m: any, g: number, t: number) {
+    if (!m) return { stability: W[g - 1], difficulty: entre(D0(g), 1, 10) };
+    const { stability: S, difficulty: D } = m, R = (1 + FATOR * t / S) ** -W[20];
+    let n = t < 1 ? S * Math.max(g > 1 ? 1 : 0, Math.exp(W[17] * (g - 3 + W[18])) * S ** -W[19])
+        : g === 1 ? Math.min(W[11] * D ** -W[12] * ((S + 1) ** W[13] - 1) * Math.exp(W[14] * (1 - R)), S / Math.exp(W[17] * W[18]))
+        : S * (1 + Math.exp(W[8]) * (11 - D) * S ** -W[9] * (Math.exp(W[10] * (1 - R)) - 1) * (g === 2 ? W[15] : 1) * (g === 4 ? W[16] : 1));
+    return { stability: entre(n, 0.001, 36500), difficulty: entre(W[7] * D0(4) + (1 - W[7]) * (D - W[6] * (g - 3) * (10 - D) / 9), 1, 10) };
+}
+/** As cinco situações que o motor entrega: `minutosDoAnki` diz se há passos de 1 e 10 minutos. */
+function situacoes(c0: any, t: number, minutosDoAnki: boolean, meta: number, maximo: number) {
+    const m = botoes.map((_, i) => memoria(c0.m, i + 1, t)), ivl = m.map((x) => x.stability / FATOR * (meta ** (-1 / W[20]) - 1));
+    const rev = (i: number, dias: number, lapses = c0.lapses) => ({ scheduledDays: entre(Math.round(dias), 1, maximo), elapsedDays: 0, easeFactor: 2.5, lapses, leeched: false, memoryState: m[i] });
+    const apr = (i: number, secs: number, passos: number) => ({ remainingSteps: passos, scheduledSecs: Math.floor(secs), elapsedSecs: 0, memoryState: m[i] });
+    if (c0.tipo === "review") {
+        const h = entre(Math.round(ivl[1]), 1, maximo), b = entre(Math.max(Math.round(ivl[2]), h + 1), 1, maximo), e = entre(Math.max(Math.round(ivl[3]), b + 1), 1, maximo), volta = rev(0, ivl[0], c0.lapses + 1);
+        const again = minutosDoAnki ? { relearning: { review: volta, learning: apr(0, 600, 1) } } : ivl[0] < 0.5 ? { relearning: { review: volta, learning: apr(0, ivl[0] * 86400, 0) } } : { review: volta };
+        return { current: { normal: { review: { ...rev(0, c0.ivl), scheduledDays: c0.ivl, elapsedDays: t } } }, again: { normal: again }, hard: { normal: { review: rev(1, h) } }, good: { normal: { review: rev(2, b) } }, easy: { normal: { review: rev(3, e) } } };
+    }
+    const re = c0.tipo === "relearning", curto = (i: number, secs: number, passos: number) => re ? { relearning: { review: rev(i, ivl[i]), learning: apr(i, secs, passos) } } : { learning: apr(i, secs, passos) };
+    const sem = (i: number) => ivl[i] < 0.5 ? curto(i, ivl[i] * 86400, 0) : { review: rev(i, ivl[i]) }, [a, h, b] = re ? [600, 900, 0] : c0.passos === 2 ? [60, 330, 600] : [60, 600, 0];
+    return { current: { normal: c0.tipo === "new" ? { new: { position: 1 } } : curto(0, a, c0.passos) }, again: { normal: minutosDoAnki ? curto(0, a, re ? 1 : 2) : sem(0) }, hard: { normal: minutosDoAnki ? curto(1, h, c0.passos) : sem(1) }, good: { normal: minutosDoAnki && b ? curto(2, b, 1) : minutosDoAnki ? { review: rev(2, ivl[2]) } : sem(2) }, easy: { normal: { review: rev(3, Math.max(ivl[3], 1)) } } };
+}
+const segundos = (s: any) => { const e = s.normal, l = e.relearning?.learning ?? e.learning; return l ? l.scheduledSecs : e.review.scheduledDays * 86400; };
+/** Percorre uma sequência de botões e devolve os quatro prazos de cada tela. */
+function percorrer(js: string, notas: number[], { meta = 0.9, maximo = 36500, atraso = () => 0 } = {}) {
+    let c0: any = { tipo: "new", passos: 2, lapses: 0, ivl: 0, m: null }, dado: any = {}, t = 0;
+    return [...notas, 0].map((g) => {
+        const states: any = situacoes(c0, t, js === c.COM_PASSOS, meta, maximo), puro = structuredClone(states), tela = { era: c0, t, dado, seg: [] as number[], puro: [] as number[], memoria: true, g };
+        const r = responder(js, states, dado);
+        tela.seg = botoes.map((b) => segundos(states[b]));
+        tela.puro = botoes.map((b) => segundos(puro[b]));
+        const mem = (s: any) => { const e = s.normal; return (e.relearning?.learning ?? e.learning ?? e.review).memoryState; };
+        tela.memoria = botoes.every((b) => JSON.stringify(mem(states[b])) === JSON.stringify(mem(puro[b])));
+        if (g) {
+            const b = botoes[g - 1], e = states[b].normal, curto = e.relearning?.learning ?? e.learning;
+            c0 = { tipo: e.review ? "review" : e.relearning ? "relearning" : "learning", passos: curto?.remainingSteps ?? 0, lapses: (e.review ?? e.relearning?.review)?.lapses ?? 0, ivl: e.review?.scheduledDays ?? 0, m: mem(states[b]) };
+            dado = r.customData[b];
+            t = e.review ? e.review.scheduledDays + atraso() : 0;
+        }
+        return tela;
+    });
+}
+const DIA = 86400, TETO = 36500 * DIA, todas4 = Array.from({ length: 256 }, (_, a) => [64, 16, 4, 1].map((d) => 1 + (Math.floor(a / d) % 4)));
+let semente = 5;
+const sorte = () => (semente = (semente * 16807) % 2147483647) / 2147483647;
+const longas = Array.from({ length: 300 }, () => Array.from({ length: 10 }, () => [1, 2, 2, 2, 3, 3, 3, 3, 4][Math.floor(sorte() * 9)]));
+for (const [nome, js] of [["com os minutos do Anki", c.COM_PASSOS], ["sem repetir no mesmo dia", c.SEM_MINUTOS]] as const) {
+    test(`os quatro botões ficam sempre em ordem, ${nome}`, () => {
+        const ruins: string[] = [];
+        let telas = 0;
+        for (const meta of [0.9, 0.8, 0.95]) for (const [lista, atraso] of [[todas4, () => 0], [longas, () => (sorte() < 0.4 ? Math.round(sorte() * 30) : 0)]] as const) for (const notas of lista) {
+            percorrer(js, notas, { meta, atraso }).forEach((x, i) => {
+                const [de, di, bo, fa] = x.seg, nota = (erro: string) => ruins.push(`${erro}: ${meta} ${notas.slice(0, i).join("")} → ${x.seg.map((s) => (s < DIA ? `${s / 60} min` : `${s / DIA} d`)).join(" | ")}`);
+                telas++;
+                if (de > di) nota("De novo depois do Difícil");
+                if (di > bo) nota("Difícil depois do Bom");
+                if (di === bo && bo !== DIA && bo !== TETO) nota("Difícil igual ao Bom");
+                if (bo >= fa && bo !== TETO) nota("Bom não é antes do Fácil");
+                if (!x.memoria) nota("mudou a memória do FSRS");
+                if (x.dado.dif && bo < DIA) nota("depois de um Difícil, o Bom não tirou do dia");
+                const real = Math.max(x.era.ivl, x.t);
+                if (x.era.tipo === "review" && x.dado.dd >= 2 && (bo > DIA * Math.max(real + 1, Math.round(real * 2.5)) || fa > DIA * Math.max(real + 2, Math.round(real * 4)))) nota("salto depois de dois Difíceis");
+                if (x.era.tipo === "review" && !x.dado.dd && x.seg.slice(1).join() !== x.puro.slice(1).join()) nota("mexeu num prazo que é do FSRS");
+            });
+        }
+        expect(telas).toBeGreaterThan(10000);
+        expect(ruins.slice(0, 5)).toEqual([]);
+    });
+}
+test("as três primeiras telas do cartão novo, e o prazo máximo", () => {
+    const t = percorrer(c.COM_PASSOS, [2, 2, 2]).map((x) => x.seg);
+    expect(t[0].slice(0, 3)).toEqual([60, 330, 600]);
+    expect(t[1]).toEqual([60, 1800, DIA, 2 * DIA]);
+    expect(t[2]).toEqual([60, DIA, DIA, 2 * DIA]);
+    for (const js of [c.COM_PASSOS, c.SEM_MINUTOS]) for (const x of percorrer(js, Array(14).fill(3), { maximo: 60 })) expect(Math.max(...x.seg)).toBeLessThanOrEqual(60 * DIA);
+});
+test("o app reconhece os seus agendamentos, também os antigos, e não mexe no da pessoa", () => {
+    for (const js of [c.COM_PASSOS, c.SEM_MINUTOS, "// Sophos: Difícil repetido sai do dia\nx"]) expect(c.agendamentoNosso(js)).toBe(true);
+    expect([c.agendamentoNosso(""), c.agendamentoNosso("states.hard = states.good")]).toEqual([false, false]);
 });

@@ -100,12 +100,50 @@ export function inteiros(partes) {
     return res;
 }
 
+/** Com mais atrasados que isto, os novos param sozinhos. Só contam os vencidos em dias anteriores. */
+export const MUITOS_ATRASADOS = 50;
+/** Os novos voltam em partes, uma por dia: um terço, dois terços, todos. */
+export const PARTES_DA_VOLTA = 3;
+/**
+ * O freio dos novos. null = livre; { nivel: 0 } = parados; 1 e 2 = voltando. `liberado`: a pessoa quis continuar com os
+ * novos mesmo assim, e o app só volta a olhar quando a fila baixar.
+ */
+export function passoDoFreio(freio, atrasados, hoje) {
+    if (freio?.liberado) return atrasados > MUITOS_ATRASADOS ? freio : null;
+    if (atrasados > MUITOS_ATRASADOS) return freio?.nivel === 0 ? freio : { nivel: 0, dia: hoje };
+    if (!freio) return null;
+    if (freio.nivel > 0 && freio.dia === hoje) return freio;
+    return freio.nivel + 1 >= PARTES_DA_VOLTA ? null : { nivel: freio.nivel + 1, dia: hoje };
+}
+export const comFreio = (limite, nivel) => paraCima((limite * nivel) / PARTES_DA_VOLTA);
+
+/**
+ * Divide o total de novos do dia entre as matérias: [{ did, restam, peso, plano }]. Primeiro o que a prova pede, depois o
+ * resto pelo peso. Ninguém leva mais do que tem, e a parte de quem acabou vai para as outras.
+ */
+export function repartirTotal(total, decks) {
+    const partes = new Map(decks.map((d) => [d.did, 0])), pedidos = decks.map((d) => Math.min(d.plano ?? 0, d.restam)), pede = soma(pedidos);
+    decks.forEach((d, i) => partes.set(d.did, pede > total ? (pedidos[i] * total) / pede : pedidos[i]));
+    for (let sobra = total - soma([...partes.values()]); sobra > 1e-6;) {
+        const abertos = decks.filter((d) => d.peso > 0 && d.restam - partes.get(d.did) > 1e-6), pesos = soma(abertos.map((d) => d.peso));
+        if (!pesos) break;
+        let deu = 0;
+        for (const d of abertos) {
+            const v = Math.min((sobra * d.peso) / pesos, d.restam - partes.get(d.did));
+            partes.set(d.did, partes.get(d.did) + v);
+            deu += v;
+        }
+        sobra -= deu;
+    }
+    return inteiros(partes);
+}
+
 /**
  * O limite que cada baralho deve ter hoje. Devolve Map baralho -> { review?, new?, newMin? };
  * o que não aparece aqui volta ao que era antes do plano.
  * `arvore`: { abaixo(d) -> [d, ...descendentes], acima(d) -> [ancestrais] }
  */
-export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencemHoje, baralhoDoNovo, hojeISO }) {
+export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencemHoje, baralhoDoNovo, hojeISO, total = null, raizes = [], restam = new Map() }) {
     const alvo = new Map();
     const pôr = (d, campos) => alvo.set(d, { ...alvo.get(d), ...campos });
     const somar = (mapa, d) => soma(arvore.abaixo(d).map((x) => mapa.get(x) ?? 0));
@@ -134,6 +172,20 @@ export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencem
         // o baralho de cima também limita: só sobe se estiver segurando a prova
         for (const cima of arvore.acima(d)) {
             if (!noPlano.has(cima)) pôr(cima, { newMin: Math.max(paraCima(somar(ritmo, cima)), somar(topos, cima)) });
+        }
+    }
+    if (total) {
+        // em recuperação ou na reta final não entra novo: a parte fica com as outras
+        const fora = new Set(recs.flatMap((r) => arvore.abaixo(r.did)));
+        const decks = raizes.map((d) => ({ did: d, restam: somar(restam, d), plano: alvo.get(d)?.new ?? alvo.get(d)?.newMin ?? 0, peso: fora.has(d) || parados.has(d) ? 0 : d === total.mais ? 2 : 1 }));
+        for (const d of decks) if (!d.peso) d.plano = 0;
+        const cabe = repartirTotal(total.q, decks);
+        for (const raiz of raizes) {
+            for (const d of arvore.abaixo(raiz)) {
+                if (parados.has(d)) continue;
+                const { newMin, ...resto } = alvo.get(d) ?? {};
+                alvo.set(d, { ...resto, new: Math.min(cabe.get(raiz), d === raiz ? Infinity : resto.new ?? Infinity) });
+            }
         }
     }
     for (const r of recs) {
