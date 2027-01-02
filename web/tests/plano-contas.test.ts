@@ -57,6 +57,19 @@ test("limites: sub-baralhos, prova e recuperação juntos", () => {
     const reta = c.limitesDoPlano({ ...base, recs: [], provas: [{ ...p, data: "2027-01-05" }], partes: new Map([["p", { proprios: new Set() }]]) });
     assert.deepEqual(reta.get("dir"), { new: 0 });
 });
+test("limites com matéria e decks: o deck aberto recebe a parte inteira da matéria, e a matéria segura a conta", () => {
+    const baralhoDoNovo = new Map([...[...ids(600, "a")].map((i) => [i, "adm"]), ...[...ids(345, "c")].map((i) => [i, "con"])]);
+    const base = { arvore: T, recs: [], atrasados: new Map(), vencemHoje: new Map(), baralhoDoNovo, hojeISO: "2026-12-31", juntos: true };
+    const p = { id: "p", tipo: "baralhos", dids: ["dir"], data: "2027-03-14", reta: 10, porDia: 15 }, partes = new Map([["p", { proprios: new Set(baralhoDoNovo.keys()) }]]);
+    const l = c.limitesDoPlano({ ...base, provas: [p], partes });
+    assert.deepEqual([l.get("dir"), l.get("adm"), l.get("con"), l.get("por")], [{ new: 15 }, { new: 15 }, { new: 15 }, undefined]);
+    // decks escolhidos um a um não têm a matéria na prova: cada um fica com a parte dele
+    const dois = c.limitesDoPlano({ ...base, provas: [{ ...p, dids: ["adm", "con"] }], partes });
+    assert.equal(dois.get("adm").new + dois.get("con").new, 15);
+    // na reta final ninguém recebe novo
+    const reta = c.limitesDoPlano({ ...base, provas: [{ ...p, data: "2027-01-05" }], partes: new Map([["p", { proprios: new Set() }]]) });
+    assert.deepEqual([reta.get("dir"), reta.get("adm"), reta.get("con")], [{ new: 0 }, { new: 0 }, { new: 0 }]);
+});
 test("limites: volta exatamente ao que era e respeita mudança feita à mão", () => {
     const um = c.decidirCampo(null, undefined, 145, false);
     assert.deepEqual(um, { valor: 145, guardado: { era: null, posto: 145 }, solto: false });

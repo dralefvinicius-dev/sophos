@@ -44,7 +44,7 @@ export default {
         const telas = criarTelasDoTreino({ api, dados, jogos, ler, guardar, telaMudou, mudou });
 
         ponte.treino = {
-            telaTreino: telas.telaTreino, telaProgresso: telas.telaProgresso, abrirSequencia: () => void telas.sequencia(), chave: telas.chave,
+            telaTreino: telas.telaTreino, telaProgresso: telas.telaProgresso, abrirSequencia: () => void telas.sequencia(), chave: telas.chave, lugar: telas.lugar, raiz: telas.raiz,
             treinarErros: (cids) => jogos.cartoes(cids),
             /** Null quando a pessoa desligou a sequência. */
             ritmo: () => (ler().semSequencia ? null : dados.ritmo(ler(), telas.guardarDias)),
@@ -64,7 +64,7 @@ export default {
         api.hooks.mainMenuWillShow.append((secoes) => {
             secoes[3]?.items.splice(2, 0, { label: "Treino...", action: () => void pelaFolha("Treino", telas.telaTreino) }, { label: "Progresso...", action: () => void pelaFolha("Progresso", telas.telaProgresso) });
         });
-        api.hooks.profileDidOpen.append(() => { jogos.fechar(); telas.fechar(); });
+        api.hooks.profileDidOpen.append(() => { jogos.fechar(); telas.fechar(); telas.raiz(); });
         api.setConfigAction(() => telas.sequencia());
         api.onUnload(() => {
             ponte.treino = null;

@@ -50,7 +50,7 @@ dentro de `web`.
 
 - **Telas originais:** só ficam escondidas por CSS, com classes no `<html>` (`ms-on`, `ms-lista`, `ms-estudo`,
   `ms-trocando`). Desligar a extensão tira as classes e o que foi acrescentado, e devolve as 6 abas originais.
-- **Cinco abas (só no celular):** Hoje, Criar, Cartões, Progresso e Mais. O menu original inteiro continua em Mais,
+- **Seis abas (só no celular):** Hoje, Decks, Treino, Criar, Progresso e Mais. Decks e Treino vêm das extensões delas. O menu original inteiro continua em Mais,
   "Ferramentas do Anki", e a lista original em Decks, "Ver a lista original do Anki". Sincronizar virou "Cópia na nuvem".
 - **Progresso:** abre em todos os cartões e esconde os gráficos ainda sem dados. **Cartões:** abre com todos, não com o
   deck atual. O deck atual deixa de ser o "Padrão" quando ele está vazio.
@@ -92,13 +92,25 @@ dentro de `web`.
 - **Mais novos só hoje:** `extendLimits`, do motor.
 - **Desfazer na troca de deck:** `mergeUndoEntries` junta a troca à última resposta.
 
+## Extensão "Matérias e decks"
+
+Aba Decks (matéria, decks, cartões) e a tela Hoje com vencidos, novos, Revisar agora e Deck da vez. Arquivos `materias*.js`. Vem ligada; desligar devolve a tela Hoje de antes, com Estudar agora, e a opção do limite.
+
+- **Matéria** é o deck de cima e **deck** é o de dentro ("Matéria::Deck"). Um deck solto é uma matéria sem decks e abre direto nos cartões dele.
+- **Ordem:** o Anki segue a ordem do nome. Por isso o deck pode vir com número, como em "01 - Noções gerais"; o app não mostra o número (`semNumero`).
+- **Novos por dia valem para a matéria inteira:** `limiteDaMateria` liga uma vez a opção do Anki "Limites começam do topo" (`applyAllParentLimits`). Sem ela, cada deck aberto daria mais 20. Com ela ligada, `limitesDoPlano` (`juntos`) dá ao deck de dentro o número da matéria, e quem segura a conta do dia é a matéria.
+- **Revisar agora:** só os vencidos, começando pela menor chance de lembrar, num deck temporário como o dos 5 minutos. **Deck da vez:** só os novos de um deck. Vale o que a pessoa escolheu em Trocar; depois, o que já foi começado; por último, o primeiro da ordem.
+- **Receber decks divididos:** importar um arquivo nunca muda de deck um cartão que já existe. Então a nota traz a etiqueta `sophos_deck::Matéria::01_-_Nome_do_deck` (espaço vira `_`), e a tela Hoje oferece "Organizar". Os cartões mudam de deck com as datas e o histórico, os decks que faltam são criados com as opções da matéria, o deck solto que ficar vazio sai e a etiqueta é apagada. É um Desfazer só. Os nomes são comparados sem o número, sem acento e sem maiúsculas.
+- **Desfazer em partes:** o motor guarda 30 ações. Quem junta muitas mudanças numa só chama `mergeUndoEntries` a cada 12 ou 15 (`POR_VEZ`), senão o ponto de partida se perde.
+- **Nome e área** ("Olá, ...!" e a etiqueta do alto) são escritos pela pessoa no app e ficam só no aparelho dela.
+
 ## Extensão "Treino"
 
 Aba Treino, sequência com folgas, níveis e um Progresso em português. Vem ligada; desligar devolve as abas de antes.
 
 - **Só leitura.** Combinar, Certo ou errado e Simulado não gravam resposta, data nem intervalo. Recordes e um simulado pela metade ficam na configuração da extensão. A exceção é "Estudar os N que errei", no fim do simulado: monta um deck filtrado do Anki e conta como estudo normal (a tela avisa).
 - **Perguntas** (`treino-perguntas.js`): saem dos próprios cartões, sem inteligência artificial nem internet. A resposta errada é a de outro cartão da mesma matéria, a outra metade de um "X ou Y?" ou um prazo ou termo trocado. Cartões que já são "Certo ou errado" entram primeiro. Fórmulas, só áudio e oclusão de imagem ficam de fora.
-- **Progresso**: a mesma função do motor usada no gráfico "Recuperabilidade" (`extract_fsrs_retrievability`). Com menos de 20 cartões vistos, mostra "poucos dados".
+- **Progresso**: a mesma função do motor usada no gráfico "Recuperabilidade" (`extract_fsrs_retrievability`). Não há mínimo de cartões vistos, como no Anki: ao lado aparece quantos já foram. Tocar na matéria mostra os decks dela, do que mais esquece para o que menos esquece; tocar no deck mostra só ele. Não existe taxa de acerto, de propósito.
 - **Sequência**: conta o dia com 10 cartões, ou com todos os do dia se forem menos. A cada 6 dias, 1 folga (no máximo 2), usada sozinha. Os dias ganhos ficam guardados, para uma mudança de fuso não os apagar.
 - **Níveis**: cartões revisados, nunca o botão apertado.
 
@@ -137,6 +149,10 @@ Testes: `tests/grupo.test.ts`.
 
 `../src/minhas-extensoes/toque-duplo.js`: no estudo, ignora o segundo toque dado no mesmo ponto menos de 0,4 segundo depois de a tela mudar.
 Sem ela, dois toques em "Mostrar Resposta" gravam uma resposta sem você ver o cartão. O teclado não é afetado.
+
+## Reabrir logo depois de fechar
+
+O Safari segura o arquivo da coleção por um instante depois que a página fecha. O app já esperava até 5 segundos nesse caso, mas só reconhecia o erro com o nome que o Chrome dá; no Safari (`InvalidStateError`) desistia na hora e mostrava "Recarregar". Agora espera nos dois (`STILL_HELD`, em `../src/lib/engine/pool.ts`).
 
 ## Um perfil só, mesmo com acento
 

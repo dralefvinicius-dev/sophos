@@ -142,8 +142,10 @@ export function repartirTotal(total, decks) {
  * O limite que cada baralho deve ter hoje. Devolve Map baralho -> { review?, new?, newMin? };
  * o que não aparece aqui volta ao que era antes do plano.
  * `arvore`: { abaixo(d) -> [d, ...descendentes], acima(d) -> [ancestrais] }
+ * `juntos`: o limite da matéria vale também para quem abre um deck de dentro ("Limites começam do topo", do Anki). Aí o
+ * de dentro pode ter o mesmo número dela: quem segura a conta do dia é a matéria, e o deck aberto recebe a parte inteira.
  */
-export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencemHoje, baralhoDoNovo, hojeISO, total = null, raizes = [], restam = new Map() }) {
+export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencemHoje, baralhoDoNovo, hojeISO, total = null, raizes = [], restam = new Map(), juntos = false }) {
     const alvo = new Map();
     const pôr = (d, campos) => alvo.set(d, { ...alvo.get(d), ...campos });
     const somar = (mapa, d) => soma(arvore.abaixo(d).map((x) => mapa.get(x) ?? 0));
@@ -167,8 +169,9 @@ export function limitesDoPlano({ recs, provas, partes, arvore, atrasados, vencem
     for (const d of parados) ritmo.set(d, 0);
     // os de cima somam o que a prova pede; os de dentro podem arredondar para cima, porque o de cima segura
     const topos = inteiros(new Map([...noPlano].filter((d) => !arvore.acima(d).some((c) => noPlano.has(c))).map((d) => [d, somar(ritmo, d)])));
+    const daMateria = (d) => (juntos && !parados.has(d) ? topos.get(arvore.acima(d).find((c) => topos.has(c))) : undefined);
     for (const d of noPlano) {
-        pôr(d, { new: topos.get(d) ?? paraCima(somar(ritmo, d)) });
+        pôr(d, { new: topos.get(d) ?? daMateria(d) ?? paraCima(somar(ritmo, d)) });
         // o baralho de cima também limita: só sobe se estiver segurando a prova
         for (const cima of arvore.acima(d)) {
             if (!noPlano.has(cima)) pôr(cima, { newMin: Math.max(paraCima(somar(ritmo, cima)), somar(topos, cima)) });

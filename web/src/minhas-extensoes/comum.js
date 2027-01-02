@@ -8,6 +8,8 @@ export const cartoes = (v) => plural(v, "cartão", "cartões");
 export const dias = (v) => plural(v, "dia", "dias");
 export const novosPorDia = (v) => `${plural(v, "novo", "novos")} por dia`;
 export const maiuscula = (t) => t[0].toUpperCase() + t.slice(1);
+/** "01 - Noções gerais" aparece como "Noções gerais": o número só serve para o Anki pôr os decks na ordem certa. */
+export const semNumero = (nome) => nome.replace(/^\d{2,3}\s*[-–—]\s+(?=\S)/, "");
 
 /** Um elemento: h("button", { class: "x", onclick }, "texto", outro). */
 export function h(tag, props, ...dentro) {
@@ -160,5 +162,5 @@ export function avisar(titulo, texto) {
     f.abrir(titulo, h("p", { class: "pe-s", style: "margin:-6px 4px 0;font-size:.95rem", role: "alert" }, texto), h("div", { class: "pe-pilha" }, botao("Entendi", f.fechar)));
 }
 
-/** O que uma extensão oferece à outra. O Plano de estudo, as Cores da Memória, o Treino, o Criar rápido e os Baralhos em grupo preenchem; o Modo simples usa. */
-export const ponte = { provas: [], verProva: null, novaProva: null, contaDoComeco: null, aoMudar: null, vespera: null, treino: null, aoLigarTreino: null, aoTreinar: null, estudarCartoes: null, criar: null, aoLigarCriar: null, grupo: null, aoMudarGrupo: null };
+/** O que uma extensão oferece à outra. O Plano de estudo, as Cores da Memória, o Treino, o Criar rápido, os Baralhos em grupo e as Matérias e decks preenchem; o Modo simples usa. */
+export const ponte = { provas: [], verProva: null, novaProva: null, contaDoComeco: null, aoMudar: null, vespera: null, treino: null, aoLigarTreino: null, aoTreinar: null, estudarCartoes: null, criar: null, aoLigarCriar: null, grupo: null, aoMudarGrupo: null, materias: null, aoLigarMaterias: null, estudarDeck: null };

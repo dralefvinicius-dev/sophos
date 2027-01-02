@@ -2,9 +2,9 @@
  * Contas do Treino: sequência com folgas, níveis e matérias. Nada aqui lê ou muda a coleção.
  * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
  */
+import { semNumero } from "./comum.js";
+
 export const META_MINIMA = 10, FOLGAS_MAX = 2, DIAS_POR_FOLGA = 6;
-/** Com menos cartões vistos que isto, a porcentagem engana. */
-export const POUCOS = 20;
 
 /**
  * Dias seguidos com a meta mínima. `cumpridos` traz o número de cada dia em que ela foi alcançada.
@@ -76,7 +76,8 @@ export function materias(raiz) {
     const util = (no) => !no.filtered && no.totalIncludingChildren > 0;
     let nos = raiz.children.filter(util);
     if (nos.length === 1 && nos[0].children.filter(util).length > 1) nos = nos[0].children.filter(util);
-    return nos.map((no) => ({ id: String(no.deckId), nome: no.name, caminho: raiz.children.includes(no) ? no.name : `${raiz.children.find((r) => r.children.includes(no)).name}::${no.name}`, dids: ids(no), subs: no.children.filter(util).map((f) => ({ id: String(f.deckId), nome: f.name, dids: ids(f) })) }));
+    const caminho = (no) => (raiz.children.includes(no) ? no.name : `${raiz.children.find((r) => r.children.includes(no)).name}::${no.name}`);
+    return nos.map((no) => ({ id: String(no.deckId), nome: semNumero(no.name), caminho: caminho(no), dids: ids(no), subs: no.children.filter(util).map((f) => ({ id: String(f.deckId), nome: semNumero(f.name), caminho: `${caminho(no)}::${f.name}`, dids: ids(f) })) }));
 }
 /** Junta { vistos, novos, soma, medidos } de vários grupos. `lembra` é a média da chance de lembrar, de 0 a 1. */
 export function juntarMemoria(partes) {

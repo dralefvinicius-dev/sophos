@@ -74,22 +74,26 @@ export default {
                 return null;
             }
         }
+        /** Uma opção da coleção, ou null se ela nunca foi mudada. */
+        const lerDaColecao = (val) => backend.getConfigJson({ val }, quieto).then((r) => JSON.parse(new TextDecoder().decode(r.json)), () => null);
         /** Uma leitura da coleção para a tela Hoje. Nada é gravado. */
         async function fotografar() {
             const tempo = await backend.schedTimingToday({}, quieto), viraEm = Number(tempo.nextDayAt);
-            const [arvore, porBaralho, estudo, dia, col, passado] = await Promise.all([
+            const [arvore, porBaralho, estudo, dia, col, passado, juntos, antecipa] = await Promise.all([
                 backend.deckTree({ now: BigInt(Math.floor(Date.now() / 1000)) }, quieto),
                 db.all("select case when odid then odid else did end d, count(*), sum(type<>0) from cards group by d"),
                 db.first("select sum(case when type=0 then time end), sum(type=0), sum(case when type in (1,2) then time end), sum(type=1) from revlog where id>? and ease>0", (viraEm - 90 * 86400) * 1000),
                 db.all("select distinct cast((?1 - id/1000)/86400 as int) from revlog where ease>0", viraEm),
                 db.first("select ls from col"),
                 db.first("select count(*), min(id), sum(type=1 and ease>0) from revlog"),
+                lerDaColecao("applyAllParentLimits"),
+                lerDaColecao("collapseTime"),
             ]);
             const ritmo = await ritmoDoDia(contas.somarHoje(contas.baralhos(arvore, new Map())).falta);
             const cont = new Map(porBaralho.map(([d, total, vistos]) => [String(d), { total, vistos }])), todos = contas.baralhos(arvore, cont);
             const [msNovos, novos, msRevisoes, revisoes] = (estudo ?? []).map((x) => Number(x ?? 0));
             return {
-                ritmo, hoje: tempo.daysElapsed, hojeISO: dataDeHoje(viraEm), viraEm, baralhos: todos, soma: contas.somarHoje(todos), segundos: ritmoDe({ msNovos, novos, msRevisoes, revisoes }),
+                ritmo, /** O limite da matéria vale também dentro dos decks dela? */ juntos: juntos === true, /** Quantos segundos antes da hora o Anki já mostra quem está nos minutos. */ antecipa: Number(antecipa ?? 1200), hoje: tempo.daysElapsed, hojeISO: dataDeHoje(viraEm), viraEm, baralhos: todos, soma: contas.somarHoje(todos), segundos: ritmoDe({ msNovos, novos, msRevisoes, revisoes }),
                 sequencia: contas.sequencia(dia.map(([d]) => d)), total: porBaralho.reduce((t, [, k]) => t + k, 0), nuvem: Number(col?.[0] ?? 0),
                 veterano: contas.veterano(Number(passado?.[0] ?? 0), Number(passado?.[1] ?? 0), Date.now()), revisoes: Number(passado?.[2] ?? 0),
             };
@@ -152,7 +156,7 @@ export default {
             await inicio.abrir(foto, comecando ? undefined : id ?? (respondeu && foto.total ? await ajustes.principal(foto.baralhos) : undefined));
         }
         const janelas = criarJanelas({ api });
-        const telas = criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, refazerPerguntas, telaOriginal: () => mostrarOriginal(true), estudar: (b) => void estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }) });
+        const telas = criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, refazerPerguntas, maisNovos, telaOriginal: () => mostrarOriginal(true), estudar: (b) => void estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }) });
 
         /** O aviso original de que o navegador pode apagar os dados, depois das perguntas em vez de por baixo delas. */
         async function avisarArmazenamento() {
@@ -264,6 +268,13 @@ export default {
             return h("div", { class: "pe-cd ms-copia" }, h("h3", null, "Guarde uma cópia"), h("p", { class: "pe-s" }, ultima ? `A última foi em ${contas.quando(ultima, agora)}. Se o ícone for apagado, o que não tem cópia se perde.` : "Você ainda não fez nenhuma. Se o ícone for apagado, os cartões se perdem."),
                 h("div", { class: "pe-dupla" }, botao("Agora não", () => { guardar({ adiarCopia: agora + 7 * DIA }); desenhar(); }, "q"), botao("Fazer cópia", () => void api.actions.onExport())));
         }
+        /** O que a tela Hoje das Matérias e decks pede ao resto do app. */
+        const acoes = {
+            estudar: (b) => void estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [b.did] }), maisNovos, revisarAgora: () => estudo.revisarAgora(dados), cincoMinutos: () => estudo.cincoMinutos(dados), novosDoDeck: estudo.novosDoDeck,
+            novosPorDia: () => void escolha.abrir(), ajustes: () => void ajustes.abrir(), pronto: () => cartaoDoDia(dados), get dataDaProva() { return ler().dataDaProva; },
+            /** Abre a aba Decks: no começo dela, ou no lugar que já foi escolhido. */
+            explorar(noLugar) { if (!noLugar) ponte.materias.raiz(); void telas.abrir("decks"); },
+        };
         function desenhar() {
             if (!dados) return;
             if (raiz.classList.contains("ms-lista")) {
@@ -271,8 +282,15 @@ export default {
                 lista.replaceChildren();
                 return;
             }
+            lista.classList.toggle("mt-baixo", !!ponte.materias);
+            if (ponte.materias && dados.total) {
+                const nova = ponte.materias.telaHoje(dados, acoes), avisos = [ponte.materias.avisoDeOrganizar(dados.chegaram), faltaPlano(dados) && avisoDePlano()];
+                topo.replaceChildren(...[...nova.topo, ...avisos].filter(Boolean));
+                lista.replaceChildren(...[...nova.lista, dados.acerto && !ponte.provas.length && avisoDeTempo(dados.acerto), avisoDeGrupo(), avisoDeNuvem(dados) ?? avisoDeCopia(dados)].filter(Boolean));
+                return;
+            }
             topo.replaceChildren(...(dados.total ? [h("header", { class: "ms-cab" }, h("h1", null, "Hoje"), redondo("Ajustes", "cog", () => void ajustes.abrir())), ...(faltaPlano(dados) ? [avisoDePlano()] : []), cartaoDoDia(dados), pecas(dados), ...(dados.ritmoDosNovos ? [h("div", { class: "pe-ls ms-novos" }, h("button", { type: "button", class: "pe-rw", onclick: () => void escolha.abrir() }, h("span", { class: "pe-g" }, "Novos por dia"), h("span", { class: "pe-v" }, dados.ritmoDosNovos), h("span", { class: "pe-seta", "aria-hidden": "true" }, "›")))] : []), ...(dados.acerto && !ponte.provas.length ? [avisoDeTempo(dados.acerto)] : [])] : [semCartoes()]));
-            lista.replaceChildren(...(dados.baralhos.length ? [
+            lista.replaceChildren(...(dados.baralhos.length && !(ponte.materias && !dados.total) ? [
                 h("div", { class: "pe-hd" }, "Decks", h("button", { type: "button", onclick: () => void telas.abrir("baralhos", { deHoje: true }) }, "Gerenciar")),
                 h("div", { class: "pe-ls" }, dados.baralhos.flatMap((b) => linhaDoBaralho(b))),
             ] : []), ...[avisoDeGrupo(), avisoDeNuvem(dados) ?? avisoDeCopia(dados)].filter(Boolean));
@@ -293,11 +311,13 @@ export default {
                 acordarEm(novos.volta);
                 novos.acerto = await conferirTempo(novos);
                 novos.ritmoDosNovos = await escolha.resumo(novos).catch(() => null);
+                novos.chegaram = await ponte.materias?.chegaram().catch(() => null);
                 if (minha !== rodada) return;
                 dados = novos;
                 desenhar();
                 void janelas.sairDoPadrao(dados);
                 if (dados.total) {
+                    if (await ponte.materias?.limiteDaMateria()) return void api.main.reset(); // o que falta hoje em cada deck é outro
                     await ajustes.cuidarDosPassos();
                     await ajustes.cuidarDoMotor(dados.revisoes);
                     if (await escolha.porVinte(dados)) return void api.main.reset();
@@ -335,6 +355,15 @@ export default {
         /** Um jogo terminou ou a sequência foi ligada ou desligada: a tela que estiver aberta se atualiza. */
         ponte.aoTreinar = () => { telas.atualizar(); ajustes.atualizar(); void aoVoltar(); };
         ponte.aoLigarTreino = () => { telas.aoLigarTreino(); void aoVoltar(); };
+        ponte.aoLigarMaterias = () => { telas.aoLigarMaterias(); ajustes.atualizar(); void aoVoltar(); };
+        /** Do Progresso: estuda um deck, ou oferece mais novos se ele já acabou por hoje. */
+        ponte.estudarDeck = async (did) => {
+            const foto = await fotografar(), achar = (l) => l.reduce((t, b) => t ?? (b.did === did ? b : achar(b.filhos)), undefined), b = achar(foto.baralhos);
+            if (!b) return;
+            if (!b.falta) return void maisNovos(b);
+            telas.fechar();
+            await estudo.comecar({ tipo: "baralho", nome: b.nome, fila: [did] });
+        };
         ponte.aoLigarCriar = () => { telas.aoLigarCriar(); void aoVoltar(); };
         ponte.aoMudarGrupo = () => { telas.atualizar(); void aoVoltar(); };
         api.hooks.deckBrowserDidRender.append(aoVoltar);
@@ -366,7 +395,7 @@ export default {
         api.onUnload(() => {
             rodada++;
             clearTimeout(despertador);
-            Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null, aoLigarCriar: null, aoMudarGrupo: null });
+            Object.assign(ponte, { aoMudar: null, estudarCartoes: null, aoTreinar: null, aoLigarTreino: null, aoLigarCriar: null, aoMudarGrupo: null, aoLigarMaterias: null, estudarDeck: null });
             document.removeEventListener("click", aoBaixar, true);
             document.removeEventListener("visibilitychange", aoVoltarAoApp);
             raiz.style.removeProperty("--ms-letra");

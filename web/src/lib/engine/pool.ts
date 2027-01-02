@@ -34,6 +34,9 @@ interface Slot {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** What createSyncAccessHandle() throws while another worker holds the file: Chrome's name, then Safari's. */
+const STILL_HELD = ["NoModificationAllowedError", "InvalidStateError"];
+
 /**
  * Opens a slot, waiting a few seconds if it is still held: after a reload the
  * old page's engine worker can outlive it briefly, mid media sync say.
@@ -43,7 +46,7 @@ async function openWhenFree(fh: FileSystemFileHandle): Promise<FileSystemSyncAcc
         try {
             return await fh.createSyncAccessHandle();
         } catch (err) {
-            if ((err as DOMException)?.name !== "NoModificationAllowedError" || attempt >= 50) {
+            if (!STILL_HELD.includes((err as DOMException)?.name) || attempt >= 50) {
                 throw err;
             }
             await new Promise((resolve) => setTimeout(resolve, 100));

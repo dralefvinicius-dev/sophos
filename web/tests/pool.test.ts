@@ -40,6 +40,7 @@ class FakeDir {
     files = new Map<string, { data: Uint8Array }>();
     /** Opens of existing slots that fail as if another worker held them. */
     held = 0;
+    heldName = "NoModificationAllowedError";
     /** An error every open of an existing slot fails with. */
     broken: Error | null = null;
     async *entries(): AsyncGenerator<[string, unknown]> {
@@ -53,7 +54,7 @@ class FakeDir {
                     }
                     if (this.held > 0) {
                         this.held--;
-                        throw new DOMException("Access Handles cannot be created", "NoModificationAllowedError");
+                        throw new DOMException("Access Handles cannot be created", this.heldName);
                     }
                     return handle.createSyncAccessHandle();
                 },
@@ -126,6 +127,16 @@ describe("pool", () => {
     test("waits for slots another worker still holds", async () => {
         const dir = new FakeDir();
         (await open(dir)).create("/p/col").write(0, text("data"));
+        dir.held = 3;
+        const reopened = await open(dir);
+        expect(dir.held).toBe(0);
+        expect(contents(reopened, "/p/col")).toBe("data");
+    });
+
+    test("waits in Safari too, which names that error differently", async () => {
+        const dir = new FakeDir();
+        (await open(dir)).create("/p/col").write(0, text("data"));
+        dir.heldName = "InvalidStateError";
         dir.held = 3;
         const reopened = await open(dir);
         expect(dir.held).toBe(0);

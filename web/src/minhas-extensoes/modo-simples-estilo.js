@@ -38,6 +38,7 @@ const DESENHOS = {
     cadeado: '<rect x="5.500" y="10.500" width="13" height="9.500" rx="2.500"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>',
     enviar: '<path d="M12 14.500V3.500M8 7l4-4 4 4M7 10.500H5.500v9.500h13v-9.500H17"/>',
     subir: '<path d="M7.500 18.500a4.500 4.500 0 0 1-.6-8.960 5.500 5.500 0 0 1 10.600 1.060A4 4 0 0 1 17 18.500M12 20.500v-7M9.300 15.800l2.700-2.700 2.700 2.700"/>',
+    decks: '<rect x="3.800" y="9.200" width="16.400" height="11" rx="3"/><path d="M6.300 6.100h11.400M8.700 3.100h6.600"/>',
     etiqueta: '<path d="M4 4.500h7.500L20 13l-7 7-9-8.500z"/><circle cx="8.300" cy="8.700" r="1.100"/>',
 };
 export const desenho = (nome) => DESENHOS[nome];
@@ -89,9 +90,9 @@ html.ms-lista[data-layout="phone"] nav.tab-bar { background:var(--canvas); }
 ${BARRA}::before { content:""; position:absolute; inset:4px 14px max(14px, env(safe-area-inset-bottom)); border-radius:30px; background:var(--ms-vidro); box-shadow:0 4px 18px rgba(0,0,0,.1), inset 0 0 0 .5px rgba(127,127,127,.22); }
 ${BARRA} .tab { position:relative; min-height:52px; margin:4px 0; border-radius:26px; color:var(--fg); -webkit-tap-highlight-color:transparent; } ${BARRA} .tab[aria-current="page"] { background:rgba(120,120,128,.15); color:var(--ms-tinta); }
 ${BARRA} .tab .label { font-size:10px; font-weight:600; letter-spacing:-.15px; }
-${BARRA} .tab .label { font-size:0; letter-spacing:0; } ${BARRA} .tab .label::after { font-size:11px; font-weight:600; letter-spacing:-.1px; } ${[["hoje", "Hoje"], ["treino", "Treino"], ["criar", "Criar"], ["cartoes", "Cartões"], ["progresso", "Progresso"], ["mais", "Mais"]].map(([id, t]) => `${BARRA} .tab[data-ms="${id}"] .label::after { content:"${t}"; }`).join(" ")} html.ms-com-treino[data-layout="phone"] nav.tab-bar .tab[data-ms="cartoes"] { display:none; }
+${BARRA} .tab .label { font-size:0; letter-spacing:0; } ${BARRA} .tab .label::after { font-size:11px; font-weight:600; letter-spacing:-.1px; } ${[["hoje", "Hoje"], ["decks", "Decks"], ["treino", "Treino"], ["criar", "Criar"], ["cartoes", "Cartões"], ["progresso", "Progresso"], ["mais", "Mais"]].map(([id, t]) => `${BARRA} .tab[data-ms="${id}"] .label::after { content:"${t}"; }`).join(" ")} html.ms-com-treino[data-layout="phone"] nav.tab-bar .tab[data-ms="cartoes"] { display:none; }
 ${BARRA} .tab.sync { display:none; } ${BARRA}::after { content:""; position:absolute; inset:auto 0 100%; height:22px; background:linear-gradient(transparent, var(--ms-fundo)); pointer-events:none; }
-html.ms-aba-aberta .app > .main { display:none; } html[data-ms-aba][data-layout="phone"] nav.tab-bar .tab[aria-current="page"] { background:none; color:var(--fg); } ${["mais", "treino", "progresso", "criar"].map((x) => `html.ms-on[data-ms-aba="${x}"][data-layout="phone"] nav.tab-bar .tab[data-ms="${x}"]`).join(", ")}, html.ms-com-treino:not([data-ms-aba])[data-layout="phone"] nav.tab-bar:has(.tab[data-ms="cartoes"][aria-current="page"]) .tab[data-ms="mais"] { background:rgba(120,120,128,.15); color:var(--ms-tinta); }
+html.ms-aba-aberta .app > .main { display:none; } html[data-ms-aba][data-layout="phone"] nav.tab-bar .tab[aria-current="page"] { background:none; color:var(--fg); } ${["mais", "decks", "treino", "progresso", "criar"].map((x) => `html.ms-on[data-ms-aba="${x}"][data-layout="phone"] nav.tab-bar .tab[data-ms="${x}"]`).join(", ")}, html.ms-com-treino:not([data-ms-aba])[data-layout="phone"] nav.tab-bar:has(.tab[data-ms="cartoes"][aria-current="page"]) .tab[data-ms="mais"] { background:rgba(120,120,128,.15); color:var(--ms-tinta); }
 
 /* Mais e Baralhos */
 .ms-aba { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:max(12px, env(safe-area-inset-top)) 16px 28px; -webkit-user-select:none; user-select:none; }

@@ -2,6 +2,7 @@
  * Contas do Modo simples. Só números: nada aqui lê ou muda a coleção.
  * Licença: GNU AGPL v3 ou posterior, a mesma do Anki.
  */
+import { semNumero } from "./comum.js";
 import { minutosDoRitmo, novosNoTempo, revisoesPorNovo } from "./tempo-contas.js";
 
 export const DIAS_DA_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -49,7 +50,7 @@ export function baralhos(raiz, cartoes) {
     const montar = (no) => {
         const filhos = no.children.map(montar), proprio = cartoes.get(String(no.deckId)) ?? { total: 0, vistos: 0 };
         return {
-            did: String(no.deckId), nome: no.name, filtrado: no.filtered, novos: no.newCount, aprendendo: no.learnCount, revisar: no.reviewCount,
+            did: String(no.deckId), nome: semNumero(no.name), nomeDoAnki: no.name, proprios: proprio, filtrado: no.filtered, novos: no.newCount, aprendendo: no.learnCount, revisar: no.reviewCount,
             falta: no.newCount + no.learnCount + no.reviewCount, filhos,
             total: filhos.reduce((t, f) => t + f.total, proprio.total), vistos: filhos.reduce((t, f) => t + f.vistos, proprio.vistos),
         };

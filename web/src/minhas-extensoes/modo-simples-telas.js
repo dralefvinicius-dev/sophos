@@ -18,11 +18,13 @@ import { desenho, icone } from "./modo-simples-estilo.js";
 const quieto = { alertOnError: false };
 /** As abas do app, na ordem dele, com o nome e o desenho daqui. A de sincronizar fica escondida. */
 const ABAS = [["hoje", "Hoje", "hoje"], ["criar", "Criar", "criar"], ["cartoes", "Cartões"], ["progresso", "Progresso"], ["sinc"], ["mais", "Mais"]];
-const TITULO = { mais: "Mais", baralhos: "Decks", treino: "Treino", progresso: "Progresso", criar: "Criar" };
+/** As abas que o app não tem: [nome, desenho, depois de qual entra]. Só aparecem com a extensão delas ligada. */
+const NOSSAS = { decks: ["Decks", "decks", () => ponte.materias], treino: ["Treino", "raio", () => ponte.treino] };
+const TITULO = { mais: "Mais", decks: "Decks", baralhos: "Decks", treino: "Treino", progresso: "Progresso", criar: "Criar" };
 
-export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, estudar, refazerPerguntas, telaOriginal }) {
+export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, estudar, maisNovos, refazerPerguntas, telaOriginal }) {
     const { backend } = api, raiz = document.documentElement;
-    let tela = null, qual = null, daHoje = false, apagou = false, rodada = 0, abertas = [], sinc = {};
+    let tela = null, qual = null, chave = "", voltaPara = null, apagou = false, rodada = 0, abertas = [], sinc = {};
     const paradas = [windows.subscribe((l) => { abertas = l; }), syncState.subscribe((s) => { sinc = s; if (qual === "mais") void desenhar(); })];
 
     const linha = (desenho, texto, nota, onclick, extra) => h("button", { type: "button", class: "pe-rw", onclick }, desenho && h("span", { class: "ms-ic" }, icone(desenho)),
@@ -46,7 +48,7 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         return [
             cabeca("Mais"),
             h("div", { class: "pe-ls" },
-                linha("livro", "Decks", "Abrir, renomear, criar e apagar", () => void abrir("baralhos")),
+                linha("livro", ponte.materias ? "Gerenciar decks" : "Decks", "Abrir, renomear, criar e apagar", () => void abrir("baralhos")),
                 ponte.treino && linha("busca", "Cartões", "Ver, buscar, editar e apagar", () => api.actions.onBrowse()),
                 linha("trazer", "Importar arquivo", "Cartões do Anki ou de outro app", () => void api.actions.onImport()),
                 ponte.grupo && linha("grupo", "Decks em grupo", "Assinar ou publicar por um link", () => ponte.grupo.abrir(), ponte.grupo.temNova() && h("span", { class: "pe-pd am" }, "Nova")),
@@ -89,7 +91,7 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         const item = (b, nivel, nome) => [h("div", { class: "ms-br", style: `--nivel:${nivel}` }, linha(null, b.nome, b.filtrado ? "Deck temporário" : b.total ? `${cartoes(b.total)}, ${n(b.vistos)} já ${b.vistos === 1 ? "visto" : "vistos"}` : "Sem cartões", () => opcoes(b, nome), h("span", { class: "pe-v" }, b.falta ? `${n(b.falta)} hoje` : ""))),
             ...b.filhos.flatMap((f) => item(f, nivel + 1, `${nome}::${f.nome}`))];
         return [
-            cabeca("Decks", () => (daHoje ? fechar() : void abrir("mais"))),
+            cabeca(ponte.materias ? "Gerenciar decks" : "Decks", () => (voltaPara === "hoje" ? fechar() : void abrir(voltaPara ?? "mais"))),
             h("div", { class: "pe-ls" }, foto.baralhos.length ? foto.baralhos.flatMap((b) => item(b, 0, b.nome)) : h("p", { class: "pe-s", style: "padding:18px 16px" }, "Nenhum deck ainda.")),
             apagou && h("p", { class: "pe-aviso ms-desfaz" }, h("span", null, "Deck apagado."), h("button", { type: "button", onclick: () => { apagou = false; void api.main.undoAction().then(desenhar); } }, "Desfazer")),
             h("div", { class: "pe-pilha" }, botao("Novo deck", () => void addDeckDialog().then(() => { apagou = false; return desenhar(); }), "q")),
@@ -97,34 +99,48 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         ];
     }
 
+    /** O que a aba Decks pede ao resto do app. */
+    const acoes = {
+        estudar: (b) => { fechar(); estudar(b); }, maisNovos, opcoes, gerenciar: () => void abrir("baralhos", { volta: "decks" }), importar: () => void api.actions.onImport(), redesenhar: () => void desenhar(),
+        explorar: () => (qual === "decks" ? void desenhar() : void abrir("decks")),
+    };
+    async function telaDecks() {
+        const foto = await fotografar();
+        foto.chegaram = await ponte.materias.chegaram();
+        return ponte.materias.telaDecks(foto, acoes);
+    }
+    const alturas = new Map();
     async function desenhar() {
         if (!tela) return;
-        const minha = ++rodada, era = tela.dataset.qual, onde = tela.scrollTop;
+        const minha = ++rodada, era = chave, onde = tela.scrollTop;
         try {
-            const partes = await { mais: telaMais, baralhos: telaBaralhos, treino: ponte.treino?.telaTreino, progresso: () => ponte.treino.telaProgresso({ abrirAjustes: () => void ajustes.abrir() }), criar: () => ponte.criar.telaCriar() }[qual]();
+            const partes = await { decks: telaDecks, mais: telaMais, baralhos: telaBaralhos, treino: ponte.treino?.telaTreino, progresso: () => ponte.treino.telaProgresso({ abrirAjustes: () => void ajustes.abrir() }), criar: () => ponte.criar.telaCriar() }[qual]();
             if (minha !== rodada || !tela) return;
+            chave = qual + (qual === "decks" ? ponte.materias.chave() : qual === "progresso" ? ponte.treino.lugar() : "");
+            alturas.set(era, onde);
             tela.dataset.qual = qual;
             tela.setAttribute("aria-label", TITULO[qual]);
             tela.replaceChildren(...partes.filter(Boolean));
-            tela.scrollTop = era === qual ? onde : 0;
-            if (era !== qual) tela.querySelector("h1").focus({ preventScroll: true });
+            // a mesma tela fica onde estava; quem volta um passo reencontra o lugar; tela nova começa do alto
+            tela.scrollTop = era === chave ? onde : era.startsWith(`${chave}/`) ? alturas.get(chave) ?? 0 : 0;
+            if (era !== chave) tela.querySelector("h1").focus({ preventScroll: true });
         } catch (erro) {
             console.error("Modo simples:", erro);
         }
     }
-    async function abrir(nome, { deHoje = false } = {}) {
+    async function abrir(nome, { deHoje = false, volta = deHoje ? "hoje" : null } = {}) {
         if (!(await fecharJanelas())) return;
         telaMudou();
         qual = nome;
         apagou = false;
-        daHoje = deHoje;
+        voltaPara = volta;
         if (!tela) {
             tela = h("section", { class: "pe ms-aba" });
             (document.querySelector(".app .main") ?? document.body).after(tela);
         }
         raiz.classList.add("ms-aba-aberta");
         if (deHoje) delete raiz.dataset.msAba;
-        else raiz.dataset.msAba = nome === "baralhos" ? "mais" : nome;
+        else raiz.dataset.msAba = nome === "baralhos" ? volta ?? "mais" : nome;
         await desenhar();
     }
     function fechar() {
@@ -132,6 +148,7 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         telaMudou();
         rodada++;
         qual = null;
+        chave = "";
         tela.remove();
         tela = null;
         raiz.classList.remove("ms-aba-aberta");
@@ -143,7 +160,7 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         const barra = document.querySelector("nav.tab-bar");
         raiz.classList.toggle("ms-com-treino", !!ponte.treino);
         if (!barra) return;
-        const doApp = [...barra.querySelectorAll('.tab:not([data-ms="treino"])')];
+        const doApp = [...barra.querySelectorAll('.tab:not([data-ms="treino"], [data-ms="decks"])')];
         doApp.forEach((b, i) => {
             const [id, nome, figura] = ABAS[i] ?? [], svg = b.querySelector("svg.icon");
             if (b.dataset.ms || !id) return;
@@ -151,16 +168,20 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
             if (nome) b.setAttribute("aria-label", nome);
             if (figura && svg) { desenhosDoApp.set(svg, svg.innerHTML); svg.innerHTML = desenho(figura); }
         });
-        const nossa = barra.querySelector('[data-ms="treino"]');
-        if (!ponte.treino) nossa?.remove();
-        else if (!nossa && doApp[1]) {
-            // a aba nova é uma cópia da vizinha, para ter a mesma forma
-            const b = doApp[1].cloneNode(true);
-            b.dataset.ms = "treino";
-            b.removeAttribute("aria-current");
-            b.setAttribute("aria-label", "Treino");
-            b.querySelector("svg.icon").innerHTML = desenho("raio");
-            doApp[0].after(b);
+        let antes = doApp[0];
+        for (const [id, [nome, figura, ligada]] of Object.entries(NOSSAS)) {
+            let nossa = barra.querySelector(`[data-ms="${id}"]`);
+            if (!ligada()) { nossa?.remove(); continue; }
+            if (!nossa && doApp[1]) {
+                // a aba nova é uma cópia da vizinha, para ter a mesma forma
+                nossa = doApp[1].cloneNode(true);
+                nossa.dataset.ms = id;
+                nossa.removeAttribute("aria-current");
+                nossa.setAttribute("aria-label", nome);
+                nossa.querySelector("svg.icon").innerHTML = desenho(figura);
+                antes.after(nossa);
+            }
+            antes = nossa ?? antes;
         }
     }
     const desenhosDoApp = new Map();
@@ -169,10 +190,14 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
         const aba = e.target.closest?.("nav.tab-bar .tab");
         if (!aba) return;
         const { ms } = aba.dataset;
-        if (ms === "mais" || (ponte.criar && ms === "criar") || (ponte.treino && (ms === "treino" || ms === "progresso"))) {
+        if (ms === "mais" || (ponte.materias && ms === "decks") || (ponte.criar && ms === "criar") || (ponte.treino && (ms === "treino" || ms === "progresso"))) {
             e.stopImmediatePropagation();
             e.preventDefault();
+            // tocar na aba em que já se está volta ao começo dela, como no iPhone
+            const dentro = ms === "decks" ? ponte.materias : ms === "progresso" ? ponte.treino : null, fundo = qual === ms && chave !== ms;
+            dentro?.raiz();
             if (qual !== ms || abertas.length) void abrir(ms);
+            else if (fundo) void desenhar();
         } else {
             fechar();
         }
@@ -192,6 +217,13 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
             nomear();
             if (!ponte.treino && (qual === "treino" || qual === "progresso")) fechar();
         },
+        /** As Matérias e decks foram ligadas, desligadas ou mudaram alguma coisa. */
+        aoLigarMaterias() {
+            nomear();
+            if (!ponte.materias && qual === "decks") fechar();
+            else if (qual === "decks") void desenhar();
+        },
+        abrirDeck(foto, did) { ponte.materias.abrirEm(foto, did, acoes); },
         /** O Criar rápido foi ligado, desligado ou mudou alguma coisa. */
         aoLigarCriar() {
             if (qual !== "criar") return;
@@ -202,7 +234,7 @@ export function criarTelas({ api, ler, telaMudou, folha, ajustes, fotografar, es
             fechar();
             vigia.disconnect();
             document.removeEventListener("click", aoTocar, true);
-            document.querySelector('nav.tab-bar [data-ms="treino"]')?.remove();
+            document.querySelectorAll('nav.tab-bar [data-ms="treino"], nav.tab-bar [data-ms="decks"]').forEach((b) => b.remove());
             document.querySelectorAll("nav.tab-bar .tab").forEach((b) => { b.removeAttribute("aria-label"); delete b.dataset.ms; });
             for (const [svg, antes] of desenhosDoApp) svg.innerHTML = antes;
             raiz.classList.remove("ms-com-treino");

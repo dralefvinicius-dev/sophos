@@ -27,7 +27,7 @@ export function criarNovos({ api, ler, guardar, folha, fotografar, ajustes, aoMu
         if (total && comNovos(foto.baralhos).length) return `${n(total.q)} no total`;
         const alvos = comNovos(foto.baralhos), qs = (await Promise.all(alvos.map(limiteDe))).map((x) => x.q);
         if (!qs.length) return null;
-        return new Set(qs).size > 1 ? `${n(qs.reduce((t, x) => t + x, 0))} no total` : qs.length > 1 ? `${n(qs[0])} em cada deck` : n(qs[0]);
+        return new Set(qs).size > 1 ? `${n(qs.reduce((t, x) => t + x, 0))} no total` : qs.length > 1 ? `${n(qs[0])} em cada ${ponte.materias ? "matéria" : "deck"}` : n(qs[0]);
     }
 
     async function gravar(alvos, q) {

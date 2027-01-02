@@ -5,14 +5,14 @@
  * a barra de cima, os botões, o gesto de arrastar, a passagem de um baralho para o outro
  * e a tela do fim.
  */
-import { botao, cartoes, dias, h, n, ponte, semAtalhos } from "./comum.js";
+import { botao, cartoes, dias, h, n, ponte, semAtalhos, semNumero } from "./comum.js";
 import { aPartirDe, cabemEm5Min, diasParaVerTudo, estiloDeFabrica, estiloSimples, prazo as falarPrazo, textoFalado } from "./modo-simples-contas.js";
 import { minutosDoDia } from "./tempo-contas.js";
 import { icone } from "./modo-simples-estilo.js";
 
 const quieto = { alertOnError: false };
 const CINCO = 5 * 60000;
-const ORDEM = { sorteio: 1, esquecendo: 8, atrasoRelativo: 10 };
+const ORDEM = { sorteio: 1, entrada: 6, esquecendo: 8, atrasoRelativo: 10 };
 
 /**
  * Vai dentro do cartão, junto da resposta. Só responde com um arrasto claro para o lado:
@@ -37,7 +37,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     let sessao = null, fim = null, montando = false, saindo = null;
 
     // --- a sessão: um baralho depois do outro, sem juntar nem mover cartões
-    const novaSessao = (dados) => ({ ini: Date.now(), feitos: 0, desfaz: 0, noBaralho: 0, vazios: new Set(), restoFora: 0, pilha: [], caminho: [], ...dados });
+    const novaSessao = (dados) => ({ ini: Date.now(), feitos: 0, desfaz: 0, noBaralho: 0, vazios: new Set(), restoFora: 0, caminho: [], ...dados });
     /** Entre um baralho e outro (e no segundo em que o cartão carrega), a tela já tem a forma do estudo, em vez de ficar vazia. */
     const veu = h("div", { class: "pe ms-veu", "aria-hidden": "true" }, h("div", { class: "ms-cima" }, h("i", { class: "ms-rd" }), h("div", { class: "ms-meio" }, h("div", { class: "ms-pr" })), h("i", { class: "ms-rd" }), h("i", { class: "ms-rd" })),
         h("div", { class: "ms-veu-meio" }, h("i"), h("i"), h("i")), h("div", { class: "ms-veu-pe" }));
@@ -108,23 +108,49 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         f.config.reschedule = true;
         f.config.searchTerms = [Object.assign(molde.clone(), { search: busca, limit: limite, order: ordem })];
         const filtro = String((await backend.addOrUpdateFilteredDeck(f, quieto)).id);
-        guardar({ cinco: filtro });
+        // quem está no filtro fica anotado junto: se o app for fechado no meio, o que já foi respondido ainda conta no dia
+        guardar({ cinco: filtro, cincoDe: { ini: Date.now(), cids: (await db.all("select id from cards where did=?", filtro)).map(([c]) => String(c)) } });
         return filtro;
     }
     /** Estuda só estes cartões (os que a pessoa errou no simulado). É estudo normal: conta como revisão. */
-    async function estudarCartoes(cids, nome) {
+    async function estudarCartoes(cids, nome, { tipo = "cartoes", ordem = ORDEM.sorteio, casa, depois = [] } = {}) {
         if (montando) return;
         await arrumar();
         let filtro = null;
         montando = true;
         try {
-            filtro = await criarFiltro(nome, `cid:${cids.join(",")}`, cids.length, ORDEM.sorteio);
+            filtro = await criarFiltro(nome, `cid:${cids.join(",")}`, cids.length, ordem);
         } catch (erro) {
             await api.dialogs.showWarning(`Não deu para montar o estudo: ${api.dialogs.errorMessage(erro)}`);
         } finally {
             montando = false;
         }
-        if (filtro && !(await comecar({ tipo: "cartoes", nome, filtro, fila: [filtro] }))) await api.dialogs.showWarning("Esses cartões estão pausados ou foram adiados para amanhã. Eles voltam na data deles.");
+        if (filtro && !(await comecar({ tipo, nome, filtro, casa, fila: [filtro, ...depois] }))) await api.dialogs.showWarning("Esses cartões estão pausados ou foram adiados para amanhã. Eles voltam na data deles.");
+    }
+
+    const comFsrs = () => backend.getConfigJson({ val: "fsrs" }, quieto).then((r) => JSON.parse(new TextDecoder().decode(r.json)) === true, () => false);
+    /**
+     * Só os vencidos, de todos os decks, começando por quem está mais perto de ser esquecido. Entram os mesmos que a tela
+     * Hoje conta: o limite de revisões do dia e a parte de quem está em recuperação continuam valendo.
+     */
+    async function revisarAgora(foto) {
+        const fsrs = await comFsrs(), agora = Math.floor(Date.now() / 1000), vencidos = new Map(), cids = [];
+        const memoria = fsrs ? "ifnull(extract_fsrs_retrievability(data, due, ivl, ?1, ?2, ?3), 1)" : "1.0*(due-?1)/max(ivl, 1)+0*?2+0*?3";
+        // o filtrado do plano (a reta final da prova) tem a fila dele, e cartão que já está lá não entra em outro
+        for (const [id, did, fila, r] of await db.all(`select id, did, queue, ${memoria} from cards where queue in (1,2,3) and odid=0 and due<=case queue when 1 then ?4 else ?1 end`, foto.hoje, foto.viraEm, agora, agora + foto.antecipa)) {
+            if (Number(fila) !== 2) cids.push(String(id)); // no meio dos minutos: sempre entra
+            else vencidos.set(String(did), [...(vencidos.get(String(did)) ?? []), { id: String(id), r: Number(r) }]);
+        }
+        const pegar = (b) => [...(vencidos.get(b.did) ?? []), ...b.filhos.flatMap(pegar)].sort((x, y) => x.r - y.r).slice(0, b.revisar);
+        cids.push(...foto.baralhos.filter((b) => !b.filtrado).flatMap(pegar).map((x) => x.id));
+        const doPlano = foto.baralhos.filter((b) => b.filtrado && b.revisar + b.aprendendo).map((b) => b.did);
+        if (cids.length) await estudarCartoes(cids, "Revisar agora", { tipo: "vencidos", ordem: fsrs ? ORDEM.esquecendo : ORDEM.atrasoRelativo, depois: doPlano });
+        else if (doPlano.length) await comecar({ tipo: "vencidos", nome: "Revisar agora", fila: doPlano });
+    }
+    /** Só os novos de um deck, na ordem em que entraram e dentro do que a matéria ainda tem para hoje. */
+    async function novosDoDeck(b, q) {
+        const cids = (await db.all("select id from cards where did=? and queue=0 order by due, ord limit ?", b.did, q)).map(([c]) => String(c));
+        if (cids.length) await estudarCartoes(cids, b.nome, { tipo: "vez", ordem: ORDEM.entrada, casa: b.did });
     }
 
     /**
@@ -137,7 +163,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         let filtro = null;
         try {
             if (foto.soma.revisar) {
-                const fsrs = await backend.getConfigJson({ val: "fsrs" }, quieto).then((r) => JSON.parse(new TextDecoder().decode(r.json)) === true, () => false);
+                const fsrs = await comFsrs();
                 filtro = await criarFiltro("Só 5 minutos", "is:due -is:suspended -is:buried -is:learn", cabemEm5Min(foto.segundos), fsrs ? ORDEM.esquecendo : ORDEM.atrasoRelativo);
             }
         } catch (erro) {
@@ -151,17 +177,17 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     /**
      * O Anki desconta do limite do dia só o que foi respondido no próprio baralho. O que saiu
      * dele para um filtro nosso é somado aqui, no mesmo registro, para "faltam hoje" diminuir.
+     * A conta sai do histórico: vale igual depois de um Desfazer e quando o app foi fechado no meio do estudo.
      */
-    async function contarNoDia(s) {
-        const vistos = new Set(), por = new Map();
-        for (const x of s.pilha) {
-            if (!x || vistos.has(x.cid)) continue;
-            vistos.add(x.cid);
-            const conta = por.get(x.casa) ?? { novos: 0, revisoes: 0 };
-            conta[x.novo ? "novos" : "revisoes"]++;
-            por.set(x.casa, conta);
-        }
-        for (const [casa, q] of por) await backend.updateStats({ deckId: BigInt(casa), newDelta: q.novos, reviewDelta: q.revisoes, millisecondDelta: 0 }, quieto);
+    async function contarNoDia() {
+        const { cincoDe } = ler();
+        if (!cincoDe) return;
+        guardar({ cincoDe: null });
+        // o que foi respondido ontem já não conta no limite de hoje
+        const desde = Math.max(cincoDe.ini, (Number((await backend.schedTimingToday({}, quieto)).nextDayAt) - 86400) * 1000);
+        const por = await db.all(`select case when c.odid then c.odid else c.did end d, sum(r.type=0 and not exists (select 1 from revlog x where x.cid=r.cid and x.ease>0 and x.id<r.id)), sum(r.type in (1,3))
+            from (select cid, type, min(id) id from revlog where id>=? and ease>0 and cid in (${cincoDe.cids.map(BigInt).join(",")}) group by cid) r join cards c on c.id=r.cid group by d`, desde);
+        for (const [casa, novos, revisoes] of por) if (Number(novos) || Number(revisoes)) await backend.updateStats({ deckId: BigInt(casa), newDelta: Number(novos), reviewDelta: Number(revisoes), millisecondDelta: 0 }, quieto);
     }
     async function apagarFiltro(did) {
         const deck = await backend.getDeck({ did: BigInt(did) }, quieto).catch(() => null);
@@ -175,6 +201,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         const { cinco } = ler();
         if (!cinco || sessao || montando) return false;
         await saindo;
+        await contarNoDia();
         const apagou = await apagarFiltro(cinco);
         if (apagou) api.main.reset();
         return apagou;
@@ -230,8 +257,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         const card = api.reviewer.card, casa = card && (card.originalDeckId || card.deckId);
         esconder(false);
         if (!encaixar()) return;
-        sessao.doFiltro = sessao.filtro && card.originalDeckId ? { cid: String(card.id), casa: String(card.originalDeckId), novo: card.ctype === 0 } : null;
-        if (casa) sessao.baralho = (await backend.getDeck({ did: casa }, quieto)).name.split("::").at(-1);
+        if (casa) sessao.baralho = semNumero((await backend.getDeck({ did: casa }, quieto)).name.split("::").at(-1));
         sessao.dids ??= await comOsDeDentro(sessao.fila);
         const espera = await voltaDepois(sessao.dids);
         if (api.reviewer.card !== card || !sessao) return;
@@ -277,7 +303,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     // --- o fim
     /** Encerra a sessão sem a tela do fim. O que foi respondido já está gravado. */
     function largar() {
-        if (sessao?.filtro && !sessao.terminando) saindo = contarNoDia(sessao).catch((erro) => console.error("Modo simples:", erro));
+        if (sessao?.filtro && !sessao.terminando) saindo = contarNoDia().catch((erro) => console.error("Modo simples:", erro));
         sessao = null;
         esconder(false);
     }
@@ -297,7 +323,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         sair();
         try {
             if (s.filtro) {
-                await contarNoDia(s);
+                await contarNoDia();
                 await apagarFiltro(s.filtro);
             }
             if (!s.feitos) return void api.main.reset();
@@ -309,13 +335,13 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
             const linha = (a, b, sub) => h("div", { class: "pe-rw" }, h("span", { class: "pe-g" }, a, sub && h("small", null, sub)), h("span", { class: "pe-v" }, b));
             const quatro = ler().botoes === 4, comoFoi = notas.map(([e, q]) => `${["", "", "Difícil", "Bom", "Fácil"][Number(e)]} ${n(Number(q))}`).join(", ");
             // só um deck, e ele acabou: quem quer continuar nele libera mais novos aqui
-            const achar = (l) => l.reduce((t, b) => t ?? (b.did === s.fila[0] ? b : achar(b.filhos)), undefined), deck = s.tipo === "baralho" && s.fila.length === 1 ? achar(foto.baralhos) : undefined;
+            const achar = (l) => l.reduce((t, b) => t ?? (b.did === (s.casa ?? s.fila[0]) ? b : achar(b.filhos)), undefined), deck = s.casa || (s.tipo === "baralho" && s.fila.length === 1) ? achar(foto.baralhos) : undefined;
             const maisDele = deck && !deck.falta && !deck.filtrado && (await novosDe(deck)) > 0;
             // "por hoje" não é a matéria inteira: aqui aparece quanto dela já foi visto e quando os novos acabam
             let materia = null;
             if (deck && !deck.filtrado && deck.total) {
-                const u = deck.filhos.length ? null : await backend.getDeckConfigsForUpdate({ did: BigInt(deck.did) }, quieto);
-                const porDia = u ? u.currentDeck.limits?.new ?? u.allConfig.map((x) => x.config).find((c) => c.id === u.currentDeck.configId).config.newPerDay : 0;
+                const u = deck.filhos.length && !foto.juntos ? null : await backend.getDeckConfigsForUpdate({ did: BigInt(deck.did) }, quieto);
+                const porDia = u && !s.casa ? u.currentDeck.limits?.new ?? u.allConfig.map((x) => x.config).find((c) => c.id === u.currentDeck.configId).config.newPerDay : 0;
                 materia = linha(`${deck.nome}, no total`, `${n(deck.vistos)} de ${n(deck.total)}`, deck.vistos >= deck.total ? "Você já viu todos. Agora são só revisões" : porDia ? `Com ${n(porDia)} por dia, vê todos em ${dias(diasParaVerTudo(deck.total - deck.vistos, porDia))}` : "Cartões já vistos");
             }
             fim = h("dialog", { class: "pe ms-fim", "aria-label": falta ? "Boa!" : "Pronto por hoje", onkeydown: semAtalhos, onclose: () => { fim?.remove(); fim = null; } },
@@ -342,7 +368,6 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     api.hooks.reviewerDidAnswerCard.append(() => {
         if (!sessao) return;
         sessao.feitos++;
-        sessao.pilha.push(sessao.doFiltro);
         sessao.caminho.push(sessao.atual);
         sessao.desfaz++;
         sessao.noBaralho++;
@@ -355,7 +380,6 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
         if (!sessao || !estudando()) return;
         sessao.feitos = Math.max(0, sessao.feitos - 1);
         sessao.desfaz = Math.max(0, sessao.desfaz - 1);
-        sessao.pilha.pop();
         const era = sessao.caminho.pop();
         if (!era || era === sessao.atual) return;
         // a resposta desfeita é do deck anterior: a sessão volta para ele, e o que tinha aberto continua na fila
@@ -408,7 +432,7 @@ export function criarEstudo({ api, ler, guardar, telaMudou, folha, fotografar, c
     });
 
     return {
-        comecar, cincoMinutos, arrumar, estudarCartoes,
+        comecar, cincoMinutos, arrumar, estudarCartoes, revisarAgora, novosDoDeck,
         parar() {
             window.speechSynthesis?.cancel();
             sessao = null;

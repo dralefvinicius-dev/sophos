@@ -4,14 +4,14 @@
  * Só leitura: buscas no banco e os textos dos cartões, montados pelo próprio motor. Nenhuma
  * função daqui responde cartão, muda data ou grava na coleção.
  */
-import { dataDoDia, juntarDias, juntarMemoria, materias, META_MINIMA, nivelDe, POUCOS, sequenciaComFolgas } from "./treino-contas.js";
+import { dataDoDia, juntarDias, juntarMemoria, materias, META_MINIMA, nivelDe, sequenciaComFolgas } from "./treino-contas.js";
 import { preparar } from "./treino-perguntas.js";
 
 const quieto = { alertOnError: false };
 const VISTOS = 600, TODOS = 900, COMPANHIA = 300, DIA = 86400;
 const MULTIPLA = "AllInOne (kprim, mc, sc)"; // o tipo de nota da extensão multiple-choice
 const CASA = "case when c.odid then c.odid else c.did end";
-const MARCAS = /^(leech|marked|sanguessuga)$/i;
+const MARCAS = /^(leech|marked|sanguessuga|sophos_deck::.*)$/i;
 const numeros = (ids) => ids.map(String).filter((x) => /^\d+$/.test(x)).join(",") || "0";
 
 /** O texto que se lê na tela e a primeira imagem de um pedaço de cartão. */
@@ -132,11 +132,14 @@ export function criarDados({ api }) {
         const por = new Map(porBaralho.map(([d, ...x]) => [String(d), linhaDeMemoria(x)])), de = (dids) => juntarMemoria(dids.map((d) => por.get(d)).filter(Boolean));
         const etiquetas = new Map();
         for (const [tags, ...x] of porTags) for (const tag of new Set(String(tags).trim().split(/\s+/))) if (!MARCAS.test(tag)) etiquetas.set(tag, juntarMemoria([linhaDeMemoria(x), ...(etiquetas.has(tag) ? [etiquetas.get(tag)] : [])]));
-        const vale = (x) => x.medidos >= POUCOS;
-        let topicos = [...etiquetas].filter(([, m]) => vale(m)).map(([tag, m]) => ({ nome: tag.split("::").at(-1).replaceAll("_", " "), escopo: { tag }, ...m }));
-        if (topicos.length < 2) topicos = mats.flatMap((m) => m.subs.map((s) => ({ nome: s.nome, escopo: { dids: s.dids }, ...de(s.dids) }))).filter(vale);
+        // sem mínimo, como o gráfico do Anki: um cartão visto já tem a chance dele, e a tela diz ao lado quantos foram vistos
+        const vale = (x) => x.medidos > 0;
+        const medidas = mats.map((m) => ({ ...m, ...de(m.dids), subs: m.subs.map((s) => ({ ...s, ...de(s.dids) })) }));
+        // com a coleção dividida, o assunto é o deck; sem decks de dentro, valem as etiquetas
+        let topicos = medidas.flatMap((m) => m.subs.filter(vale).map((s) => ({ ...s, materia: m.nome, escopo: { dids: s.dids } })));
+        if (topicos.length < 2) topicos = [...etiquetas].filter(([, m]) => vale(m)).map(([tag, m]) => ({ nome: tag.split("::").at(-1).replaceAll("_", " "), escopo: { tag }, ...m }));
         return {
-            total: juntarMemoria([...por.values()]), materias: mats.map((m) => ({ ...m, ...de(m.dids) })),
+            total: juntarMemoria([...por.values()]), materias: medidas,
             topicos: topicos.length < 2 ? [] : topicos.sort((x, y) => x.lembra - y.lembra),
         };
     }

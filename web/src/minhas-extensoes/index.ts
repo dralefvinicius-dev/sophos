@@ -55,6 +55,13 @@ export const minhasExtensoes: MinhaExtensao[] = [
         load: () => import("./grupo.js"),
     },
     {
+        id: "materias-e-decks",
+        name: "Matérias e decks",
+        description: "Aba Decks com matéria, decks e cartões, tela Hoje com o deck da vez e o limite de novos valendo para a matéria inteira. Desligar devolve a tela de antes e mantém os decks.",
+        jaLigada: true,
+        load: () => import("./materias.js"),
+    },
+    {
         id: "toque-duplo",
         name: "Toque duplo",
         description: "Ignora o segundo toque apressado no estudo, para não responder um cartão sem ver a resposta.",
